@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own feature extraction and is loudness-robust by design.
 
 ### Fixed
+- **Export jobs now actually export**: two bugs made `POST /api/export` fail
+  or silently export nothing. Song resolution passed a Go slice as a single
+  SQL array parameter, which the driver cannot convert — every export died
+  with "resolve songs"; it now binds one placeholder per id. And export
+  workers were tied to the HTTP request context, so the job aborted the
+  moment the response was sent; jobs now run to completion and their progress
+  is readable from `GET /api/export/status`.
 - **Subsonic API completeness (E7)**: any third-party Subsonic client can now
   connect and use the library — token auth (`t=`) via a per-user derived token
   (`GET /api/subsonic/token`, revocable by rotating `JWT_SECRET`), enriched

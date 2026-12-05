@@ -2,7 +2,6 @@ package export
 
 import (
 	"context"
-	"database/sql/driver"
 	"encoding/json"
 	"testing"
 	"time"
@@ -14,12 +13,6 @@ import (
 	"go-postgres-example/pkg/tidal"
 )
 
-// passthroughConverter lets sqlmock accept the []int bound by
-// GetSongsByIDs (a pgx array) as a driver value.
-type passthroughConverter struct{}
-
-func (passthroughConverter) ConvertValue(v any) (driver.Value, error) { return v, nil }
-
 // TestExportSongs_JobRecordsOwner verifies the job created for a user carries
 // that user's ID for status authorization, and never serializes it.
 //
@@ -30,12 +23,12 @@ func (passthroughConverter) ConvertValue(v any) (driver.Value, error) { return v
 // Edge cases: the worker fails on the missing storage object — the job still
 // finishes deterministically, so the test is race-free.
 func TestExportSongs_JobRecordsOwner(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
+	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 
 	mock.ExpectQuery(`FROM songs s`).
-		WithArgs([]int{1}).
+		WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "file_path"}).
 			AddRow(1, "Song", "Artist", "Album", 2020, "Rock", "missing.flac"))
 

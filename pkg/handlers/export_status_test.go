@@ -1,7 +1,6 @@
 package handlers_test
 
 import (
-	"database/sql/driver"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,12 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// passthroughConverter lets sqlmock accept the []int bound by GetSongsByIDs
-// (a pgx array argument) as a driver value.
-type exportArgConverter struct{}
-
-func (exportArgConverter) ConvertValue(v any) (driver.Value, error) { return v, nil }
 
 // serveExportStatus runs the status handler behind the auth middleware as
 // the given user id.
@@ -52,7 +45,7 @@ func serveExportStatus(t *testing.T, h *handlers.ExportHandler, userID int, jobI
 // Edge cases: unknown job ids remain 404 for every user
 // (TestExportStatus_UnknownJob).
 func TestExportStatus_OwnerScoped(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(exportArgConverter{}))
+	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -64,7 +57,7 @@ func TestExportStatus_OwnerScoped(t *testing.T) {
 	// The storage object is missing: the export worker records a failure and
 	// the job finishes deterministically (race-free).
 	mock.ExpectQuery(`FROM songs s`).
-		WithArgs([]int{1}).
+		WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "file_path"}).
 			AddRow(1, "Song", "Artist", "Album", 2020, "Rock", "missing.flac"))
 

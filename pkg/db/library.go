@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
+
 	"go-postgres-example/pkg/models"
 )
 
@@ -252,13 +254,22 @@ func GetSongsByIDs(db *sql.DB, songIDs []int) (map[int]*models.Song, error) {
 	if len(songIDs) == 0 {
 		return make(map[int]*models.Song), nil
 	}
+	// One placeholder per id, values always bound ($1, $2, ...): database/sql
+	// cannot convert a Go slice into a single driver parameter, so ANY($1)
+	// would fail at argument conversion before the driver ever sees it.
+	placeholders := make([]string, len(songIDs))
+	args := make([]any, len(songIDs))
+	for i, id := range songIDs {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = id
+	}
 	query := `
 		SELECT s.id, s.title, s.artist, s.album, s.year,
 		       COALESCE(g.name, '') as genre, s.file_path
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
-		WHERE s.id = ANY($1)`
-	rows, err := db.Query(query, songIDs)
+		WHERE s.id IN (` + strings.Join(placeholders, ", ") + `)`
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch song lookup: %w", err)
 	}

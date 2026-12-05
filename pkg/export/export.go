@@ -385,8 +385,3 @@ func (j *ExportJob) Snapshot() ExportJob {
 		Items:   items,
 	}
 }
-
-// newExportJobID generates a simple unique job id.
-func newExportJobID() string {
-	return fmt.Sprintf("export-%d-%d", time.Now().UnixNano(), len(exportJobs.jobs))
-}

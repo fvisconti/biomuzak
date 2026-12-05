@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -66,7 +67,11 @@ func (h *ExportHandler) StartHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jobID := fmt.Sprintf("export-%d", time.Now().UnixNano())
-	job, err := h.Exporter.ExportSongs(r.Context(), jobID, userID, req.SongIDs, cfg)
+	// The job must outlive the request: r.Context() is cancelled as soon as
+	// this handler returns, which would abort the background workers. The
+	// detached context keeps values (auth, tracing) but drops cancellation;
+	// job progress is reported via the status endpoint, not this response.
+	job, err := h.Exporter.ExportSongs(context.WithoutCancel(r.Context()), jobID, userID, req.SongIDs, cfg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
