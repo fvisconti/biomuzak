@@ -43,7 +43,7 @@ can be revisited.
 
 | # | Decision | Choice | Rationale |
 |---|---|---|---|
-| D1 | tiddl | Keep the working hand-rolled download; add link-paste on top. `tiddl` adoption is a separate optional epic (E8). | "Keep almost everything"; the decrypt path works. |
+| D1 | tiddl | ~~Keep the working hand-rolled download~~ **Overridden in E8 (2026-12-05, issue #30)**: imports run through go-tiddl. | The hand-rolled path worked, but the user chose to adopt the library. Note: `github.com/oskvr37/tiddl` is Python-only; the Go equivalent `github.com/binozo/go-tiddl` (same auth.json format, same manifest/segment download model) was used instead. |
 | D2 | Storage layout | ~~One bucket per genre~~ **Overridden in E4 (2026-11-14, user)**: single flat bucket + **MinIO object tags** for genre/artist. No re-key migration. | Simpler: dedup keys stay stable, no migration; tags are informational and cheap to refresh on genre change. |
 | D3 | "Most recent" | = most recently **added to the playlist** (new `added_at` column). | Most intuitive for a playlist. |
 | D4 | Subsonic scope | **Full** target (browse + playlists + token auth), delivered in 3 phases. | "Easy to connect any third-party client." |
@@ -61,7 +61,7 @@ can be revisited.
 | **E5** Tidal link-paste download | 1 | Paste a Tidal URL → download | E3 | ✅ |
 | **E6** Sortable playlists, default most-recent | 5 | GUI-sortable playlists; default most-recent-first | — | ✅ |
 | **E7** Subsonic API completeness | 6 | Any third-party Subsonic client can connect and use it | E1, E2 | ✅ |
-| **E8** (optional) Adopt tiddl | 1 | Replace hand-rolled fetch/decrypt with `tiddl` | only if D1 overridden | ⬜ |
+| **E8** (optional) Adopt tiddl | 1 | Replace hand-rolled fetch/decrypt with `tiddl` | D1 overridden (#30) | ✅ |
 
 **Suggested order**: E1 → E2 → E3 (quick, high value, low risk) → E6 → E5 → E4
 (riskiest: storage layout + migration) → E7 → E8 last.
@@ -312,13 +312,35 @@ deferred to the final integration stage (no Docker on the dev host).
 
 ## E8 — (optional) Adopt tiddl
 
-**Goal**: replace the hand-rolled fetch/decrypt with `github.com/oskvr37/tiddl`.
+**Goal**: replace the hand-rolled fetch/decrypt with `tiddl`.
 
-**Only if D1 is overridden.** Add the dependency; rewrite the fetch/decrypt steps
-in `pkg/tidal/import.go`; keep the rest of the import pipeline (dedup, storage,
-genre). Higher risk (new dependency + rewrite of a working path).
+**Plan correction (2026-12-05)**: `github.com/oskvr37/tiddl` is a **Python**
+project — it has never contained Go code and cannot be imported from Go. The
+Go equivalent is `github.com/binozo/go-tiddl` ("inspired by oskvr37/tiddl",
+same `~/.tiddl/auth.json` format, Apache-2.0, Go 1.25+). E8 was implemented
+against it (issue #30 overrides D1).
 
-**Status**: ⬜
+**Changes**:
+- `pkg/tidal/fetcher.go`: `TrackFetcher` seam + `tiddlFetcher` — loads the
+  user's stored OAuth tokens, builds a go-tiddl client
+  (`WithAuthToken` + `WithTokenChanged` to persist rotated refresh tokens via
+  the new `UpdateTokens`), resolves the stream (`GetTrackStream`, quality
+  ladder low→Low, normal→High, high→Lossless, max→HiResLossless — consistent
+  with `fileExt()`) and downloads the stitched/decrypted audio
+  (`DownloadTrackStream`).
+- `pkg/tidal/import.go`: `ImportTrack` steps 1–3 replaced by one
+  `Fetcher.FetchTrackAudio` call; dedup, upload, tagging, song row, and user
+  link unchanged. `Importer.HTTP` dropped; `NewImporter` takes the app's
+  Tidal client id/secret.
+- Removed: `pkg/tidal/decrypt.go` (`DecryptStream`, `IsFLAC`),
+  `Client.GetStreamURL` + `StreamURL`, `qualityToAudioQualityID`.
+
+**Verification**: `pkg/tidal/fetcher_test.go` — pipeline test through a fake
+fetcher (hash/dedup/upload/row), end-to-end fetcher test against a fake Tidal
+API (BTS manifest + segment served by httptest, bearer token asserted),
+quality-mapping table, missing-credentials error. `go test -race ./...` green.
+
+**Status**: ✅ (2026-12-05)
 
 ---
 

@@ -51,22 +51,6 @@ func DefaultConfig() TidalConfig {
 	}
 }
 
-// qualityToAudioQualityID maps the user-facing quality to Tidal's audioQualityId.
-func (c TidalConfig) qualityToAudioQualityID() string {
-	switch c.Quality {
-	case "low":
-		return "LOW"
-	case "normal":
-		return "NORMAL"
-	case "max":
-		return "HIRES"
-	case "high":
-		fallthrough
-	default:
-		return "LOSSLESS"
-	}
-}
-
 // fileExt returns the expected file extension for the configured quality.
 func (c TidalConfig) fileExt() string {
 	switch c.Quality {

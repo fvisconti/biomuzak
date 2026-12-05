@@ -29,11 +29,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EmbeddingDim` is 768 (was 38) — the Go guard rejects any other width
   before SQL. Existing deployments with 38-dim rows must re-run the
   embedding backfill after the migration.
+- **Tidal downloads now run through go-tiddl (E8)**: track imports resolve the
+  playback manifest (BTS or MPEG-DASH) and stitch/decrypt segments via
+  `github.com/binozo/go-tiddl` — the Go port of `oskvr37/tiddl`, the package
+  the plan named (which is Python-only). Uses each user's stored OAuth tokens
+  and persists refreshed/rotated tokens automatically. Import behaviour
+  (link-paste, dedup, genre matching, tagging) is unchanged.
 
 ### Removed
 - The 38-dim MFCC/spectral-contrast pipeline (`es.Extractor` + min-max
   `normalize`) from the audio-processor — superseded by MAEST, which does
   its own feature extraction and is loudness-robust by design.
+- The hand-rolled Tidal stream path (E8): `DecryptStream` (AES-128-CBC keyed
+  by SHA1(trackID)), `IsFLAC`, and `Client.GetStreamURL` — superseded by
+  go-tiddl (see Changed above).
 
 ### Fixed
 - **Export jobs now actually export**: two bugs made `POST /api/export` fail

@@ -74,6 +74,21 @@ func GetCredentials(ctx context.Context, db *sql.DB, userID int) (*Credentials, 
 	return &c, nil
 }
 
+// UpdateTokens persists rotated OAuth tokens for a user without touching the
+// rest of the credentials row (Tidal rotates refresh tokens; losing the new
+// pair would break the next refresh).
+func UpdateTokens(ctx context.Context, db *sql.DB, userID int, accessToken, refreshToken string, expiresAt time.Time) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE tidal_credentials SET access_token = $2, refresh_token = $3,
+			access_token_expires_at = $4, updated_at = NOW()
+		WHERE user_id = $1
+	`, userID, accessToken, refreshToken, expiresAt)
+	if err != nil {
+		return fmt.Errorf("failed to update tidal tokens: %w", err)
+	}
+	return nil
+}
+
 // DeleteCredentials removes a user's Tidal connection.
 func DeleteCredentials(ctx context.Context, db *sql.DB, userID int) error {
 	_, err := db.ExecContext(ctx, `DELETE FROM tidal_credentials WHERE user_id = $1`, userID)
