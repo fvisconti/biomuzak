@@ -4,7 +4,7 @@
 > status of each epic (⬜ not started · 🟨 in progress · ✅ done · ⛔ blocked) and
 > the decision log as development proceeds.
 >
-> **Last updated**: 2026-11-14
+> **Last updated**: 2026-12-05
 
 ## User story
 
@@ -60,7 +60,7 @@ can be revisited.
 | **E4** MinIO object tagging (single bucket) | 2 | Object tags for genre/artist; genre changes re-tag | E3 | ✅ |
 | **E5** Tidal link-paste download | 1 | Paste a Tidal URL → download | E3 | ✅ |
 | **E6** Sortable playlists, default most-recent | 5 | GUI-sortable playlists; default most-recent-first | — | ✅ |
-| **E7** Subsonic API completeness | 6 | Any third-party Subsonic client can connect and use it | E1, E2 | ⬜ |
+| **E7** Subsonic API completeness | 6 | Any third-party Subsonic client can connect and use it | E1, E2 | ✅ |
 | **E8** (optional) Adopt tiddl | 1 | Replace hand-rolled fetch/decrypt with `tiddl` | only if D1 overridden | ⬜ |
 
 **Suggested order**: E1 → E2 → E3 (quick, high value, low risk) → E6 → E5 → E4
@@ -306,7 +306,7 @@ with the global model).
 and per-user playlist scoping. Connecting a real Subsonic mobile client is
 deferred to the final integration stage (no Docker on the dev host).
 
-**Status**: ✅
+**Status**: ✅ (2026-11-16)
 
 ---
 
