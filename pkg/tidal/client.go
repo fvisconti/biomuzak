@@ -95,12 +95,6 @@ func (c *Client) do(ctx context.Context, userID int, path string, query url.Valu
 	return nil
 }
 
-// StreamURL is the response from the track audio endpoint.
-type StreamURL struct {
-	URL     string `json:"url"`
-	Quality string `json:"quality"`
-}
-
 // GetLibraryTracks returns the user's Tidal library tracks.
 func (c *Client) GetLibraryTracks(ctx context.Context, userID, offset, limit int) (*Page, error) {
 	q := url.Values{}
@@ -209,17 +203,4 @@ func (c *Client) GetPlaylistTracksByURLID(ctx context.Context, userID int, playl
 		return nil, err
 	}
 	return &p, nil
-}
-
-// GetStreamURL returns the signed (encrypted) stream URL for a track at the
-// given audioQualityId (e.g. "LOSSLESS").
-func (c *Client) GetStreamURL(ctx context.Context, userID, trackID int, audioQualityID string) (*StreamURL, error) {
-	q := url.Values{}
-	q.Set("assetPresentation", "STREAM")
-	q.Set("audioQualityId", audioQualityID)
-	var s StreamURL
-	if err := c.do(ctx, userID, fmt.Sprintf("/tracks/%d/audio", trackID), q, &s); err != nil {
-		return nil, err
-	}
-	return &s, nil
 }

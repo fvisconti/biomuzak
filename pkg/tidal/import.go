@@ -7,10 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"time"
 
 	"go-postgres-example/pkg/db"
 	"go-postgres-example/pkg/storage"
@@ -21,16 +18,19 @@ type Importer struct {
 	Client  *Client
 	DB      *sql.DB
 	Storage storage.StorageService
-	HTTP    *http.Client
+	// Fetcher resolves and downloads the final audio bytes (E8: go-tiddl).
+	// Defaults to a tiddlFetcher; tests inject a fake.
+	Fetcher TrackFetcher
 }
 
-// NewImporter builds an Importer.
-func NewImporter(client *Client, db *sql.DB, s storage.StorageService) *Importer {
+// NewImporter builds an Importer. clientID/clientSecret are the app's Tidal
+// OAuth credentials used to refresh the user's tokens during downloads.
+func NewImporter(client *Client, db *sql.DB, s storage.StorageService, clientID, clientSecret string) *Importer {
 	return &Importer{
 		Client:  client,
 		DB:      db,
 		Storage: s,
-		HTTP:    &http.Client{Timeout: 5 * time.Minute}, // large FLAC downloads
+		Fetcher: NewTiddlFetcher(db, clientID, clientSecret),
 	}
 }
 
@@ -73,41 +73,18 @@ func (im *Importer) ApplySourceGenre(ctx context.Context, tracks []TrackMeta, so
 	return genre, nil
 }
 
-// ImportTrack fetches, decrypts, stores, and registers a single Tidal track.
+// ImportTrack fetches, stores, and registers a single Tidal track. The audio
+// bytes come from the configured TrackFetcher (E8: go-tiddl resolves the
+// manifest and decrypts/stitches the segments); everything downstream is
+// unchanged: hash dedup, MinIO upload + tags, song row, user link.
 func (im *Importer) ImportTrack(ctx context.Context, userID int, meta TrackMeta, cfg TidalConfig) (*ImportResult, error) {
-	qualityID := cfg.qualityToAudioQualityID()
-
-	// 1. Get the signed stream URL.
-	stream, err := im.Client.GetStreamURL(ctx, userID, meta.TrackID, qualityID)
+	// 1. Download the final audio via the fetcher.
+	decrypted, err := im.Fetcher.FetchTrackAudio(ctx, userID, meta, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get stream url: %w", err)
+		return nil, fmt.Errorf("failed to fetch track audio: %w", err)
 	}
 
-	// 2. Download the encrypted stream.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, stream.URL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build stream request: %w", err)
-	}
-	resp, err := im.HTTP.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download stream: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("stream download failed (HTTP %d)", resp.StatusCode)
-	}
-	encrypted, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read stream: %w", err)
-	}
-
-	// 3. Decrypt.
-	decrypted, err := DecryptStream(encrypted, meta.TrackID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt stream: %w", err)
-	}
-
-	// 4. Hash + dedup.
+	// 2. Hash + dedup.
 	sum := sha256.Sum256(decrypted)
 	hash := hex.EncodeToString(sum[:])
 
@@ -120,7 +97,7 @@ func (im *Importer) ImportTrack(ctx context.Context, userID int, meta TrackMeta,
 	if exists {
 		songID = existingID
 	} else {
-		// 5. Upload to storage.
+		// 3. Upload to storage.
 		ext := cfg.fileExt()
 		objectName := hash + ext
 		if err := im.Storage.UploadFile(ctx, objectName, bytes.NewReader(decrypted), int64(len(decrypted)), contentTypeForExt(ext)); err != nil {
@@ -129,14 +106,14 @@ func (im *Importer) ImportTrack(ctx context.Context, userID int, meta TrackMeta,
 		// E4: informational object tags (genre/artist); best-effort.
 		im.tagObject(ctx, objectName, &meta)
 
-		// 6. Insert song row with the provided (possibly edited) metadata.
+		// 4. Insert song row with the provided (possibly edited) metadata.
 		songID, err = saveTidalSong(ctx, im.DB, hash, objectName, meta, int64(len(decrypted)))
 		if err != nil {
 			return nil, fmt.Errorf("failed to save song: %w", err)
 		}
 	}
 
-	// 7. Link to user.
+	// 5. Link to user.
 	if err := db.AddUserSong(im.DB, userID, songID); err != nil {
 		log.Printf("Failed to link song %d to user %d: %v", songID, userID, err)
 	}

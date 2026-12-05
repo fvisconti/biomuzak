@@ -44,7 +44,7 @@ type pendingPair struct {
 func NewTidalHandler(db *sql.DB, cfg *config.Config, s storage.StorageService) *TidalHandler {
 	auth := tidal.NewAuthClient(cfg.TidalClientID, cfg.TidalClientSecret, db)
 	client := tidal.NewClient(auth)
-	importer := tidal.NewImporter(client, db, s)
+	importer := tidal.NewImporter(client, db, s, cfg.TidalClientID, cfg.TidalClientSecret)
 	return &TidalHandler{
 		DB:           db,
 		Cfg:          cfg,

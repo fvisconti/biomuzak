@@ -72,22 +72,6 @@ func TestValidate_ExportPathMustBeAbsolute(t *testing.T) {
 	}
 }
 
-func TestQualityToAudioQualityID(t *testing.T) {
-	cases := map[string]string{
-		"low":    "LOW",
-		"normal": "NORMAL",
-		"high":   "LOSSLESS",
-		"max":    "HIRES",
-	}
-	for q, want := range cases {
-		c := DefaultConfig()
-		c.Quality = q
-		if got := c.qualityToAudioQualityID(); got != want {
-			t.Errorf("quality %q -> %q, want %q", q, got, want)
-		}
-	}
-}
-
 func TestFileExt(t *testing.T) {
 	c := DefaultConfig()
 	c.Quality = "high"
