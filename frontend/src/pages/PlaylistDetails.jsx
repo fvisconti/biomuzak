@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
     Box, Heading, Text, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
-    HStack, Button, Icon, Spinner, IconButton, useToast, useColorModeValue
+    HStack, Button, Icon, Spinner, IconButton, useToast, useColorModeValue,
+    Select
 } from '@chakra-ui/react';
 import { FiMusic, FiUpload, FiTrash2, FiArrowLeft, FiPlay, FiChevronUp, FiChevronDown, FiDownload } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
@@ -49,6 +50,15 @@ const PlaylistDetails = () => {
 
     // The server returns songs in the persisted order already.
     const sortedSongs = playlist && playlist.songs ? playlist.songs : [];
+
+    // Client-side pagination: the whole playlist is fetched once (drag
+    // reordering needs the full id list), but only one page is rendered.
+    const [page, setPage] = useState(1);
+    const [perPage, setPerPage] = useState(30);
+    const totalSongs = sortedSongs.length;
+    const maxPage = Math.max(1, Math.ceil(totalSongs / perPage));
+    const safePage = Math.min(page, maxPage);
+    const pageSongs = sortedSongs.slice((safePage - 1) * perPage, safePage * perPage);
 
     const handleDragEnd = async (event) => {
         const { active, over } = event;
@@ -220,11 +230,43 @@ const PlaylistDetails = () => {
                         </Button>
                     </Box>
                 ) : (
-                    <Box overflowX="auto">
-                        <Table variant="simple" size="sm">
+                    <Box>
+                        <HStack justify="space-between" mb={3} flexWrap="wrap">
+                            <Text fontSize="sm" color="gray.400">
+                                Showing {(safePage - 1) * perPage + 1}–
+                                {Math.min(safePage * perPage, totalSongs)} of {totalSongs}
+                            </Text>
+                            <HStack>
+                                <Select
+                                    size="sm"
+                                    w="120px"
+                                    value={perPage}
+                                    onChange={(e) => {
+                                        setPerPage(Number(e.target.value));
+                                        setPage(1);
+                                    }}
+                                >
+                                    <option value={30}>30 / page</option>
+                                    <option value={50}>50 / page</option>
+                                    <option value={100}>100 / page</option>
+                                </Select>
+                                <Button size="sm" isDisabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+                                    Prev
+                                </Button>
+                                <Text fontSize="sm" color="gray.400">
+                                    {safePage} / {maxPage}
+                                </Text>
+                                <Button size="sm" isDisabled={safePage >= maxPage} onClick={() => setPage(safePage + 1)}>
+                                    Next
+                                </Button>
+                            </HStack>
+                        </HStack>
+                        <Box overflowX="auto">
+                            <Table variant="simple" size="sm">
                             <Thead>
                                 <Tr>
                                     <Th w="40px"></Th>
+                                    <Th w="52px"></Th>
                                     <Th cursor="pointer" onClick={() => handleSort('title')}>
                                         Title {sortKey === 'title' && <FiChevronUp />}
                                     </Th>
@@ -241,14 +283,14 @@ const PlaylistDetails = () => {
                             </Thead>
                             <Tbody>
                                 <SortableContext
-                                    items={sortedSongs.map(s => s.id)}
+                                    items={pageSongs.map(s => s.id)}
                                     strategy={verticalListSortingStrategy}
                                 >
-                                    {sortedSongs.map((song, index) => (
+                                    {pageSongs.map((song, index) => (
                                         <SortableSongRow
                                             key={song.id}
                                             song={song}
-                                            index={index}
+                                            index={(safePage - 1) * perPage + index}
                                             token={token}
                                             handlePlaySong={handlePlaySong}
                                             handleDeleteSong={handleDeleteSong}
@@ -257,6 +299,7 @@ const PlaylistDetails = () => {
                                 </SortableContext>
                             </Tbody>
                         </Table>
+                        </Box>
                     </Box>
                 )}
             </VStack>

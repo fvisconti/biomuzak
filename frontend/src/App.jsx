@@ -12,7 +12,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { PlayerProvider } from './context/PlayerContext';
 import { DragProvider } from './context/DragContext';
 import { PlaylistProvider } from './context/PlaylistContext';
-import PlayerBar from './components/Layout/PlayerBar';
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -95,7 +94,6 @@ const App = () => {
                   </ProtectedRoute>
                 } />
               </Routes>
-              <PlayerBar />
             </Router>
           </DragProvider>
         </PlayerProvider>

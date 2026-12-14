@@ -69,4 +69,29 @@ apiClient.interceptors.response.use(
     }
 );
 
+// Public (unauthenticated) server configuration — e.g. registration and
+// Tidal availability flags. Used to shape the UI before any action is taken.
+export function getPublicConfig() {
+    return apiClient.get('/config').then((r) => r.data);
+}
+
+// Admin: ingest every supported audio file under a server-side music root.
+export function startFolderImport(path) {
+    return apiClient.post('/admin/import-folder', { path }).then((r) => r.data);
+}
+
+export function getImportStatus(jobId) {
+    return apiClient
+        .get('/admin/import-folder/status', { params: { jobId } })
+        .then((r) => r.data);
+}
+
+export function getActiveImport() {
+    return apiClient.get('/admin/import-folder/active').then((r) => r.data);
+}
+
+export function cancelFolderImport() {
+    return apiClient.post('/admin/import-folder/cancel').then((r) => r.data);
+}
+
 export default apiClient;

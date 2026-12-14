@@ -71,7 +71,7 @@ const MainLayout = ({ children }) => {
             <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
                 <Flex h="calc(100vh - 90px)">
                     <Sidebar />
-                    <Box flex="1" display="flex" flexDirection="column">
+                    <Box flex="1" minW="0" display="flex" flexDirection="column">
                         <TopBar />
                         <Box flex="1" overflowY="auto" p={6}>
                             {children}

@@ -3,6 +3,7 @@ import { Tr, Td, IconButton, Icon, Text, HStack } from '@chakra-ui/react';
 import { FiPlay, FiMusic, FiTrash2, FiDownload } from 'react-icons/fi';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import SongThumb from './SongThumb';
 
 const SortableSongRow = ({ song, index, token, handlePlaySong, handleDeleteSong }) => {
     const {
@@ -33,6 +34,9 @@ const SortableSongRow = ({ song, index, token, handlePlaySong, handleDeleteSong 
                     aria-label="Play"
                     onPointerDown={(e) => e.stopPropagation()}
                 />
+            </Td>
+            <Td w="52px" p={1}>
+                <SongThumb hash={song.fingerprint_hash} />
             </Td>
             <Td fontWeight="bold">
                 <HStack>

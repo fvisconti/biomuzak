@@ -10,6 +10,7 @@ import { FiMusic, FiRefreshCw, FiPlay, FiMoreVertical, FiTrash2, FiPlusCircle, F
 import { useAuth } from '../context/AuthContext';
 import { startExport, exportStatus } from '../api/tidal';
 import { usePlayer } from '../context/PlayerContext';
+import SongThumb from '../components/Music/SongThumb';
 import { usePlaylists } from '../context/PlaylistContext';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
@@ -52,6 +53,9 @@ const DraggableSongRow = ({ song, songs, token, playPlaylist, handleGenreUpdate,
                     onClick={(e) => { e.stopPropagation(); playPlaylist(songs, songs.indexOf(song)); }}
                     onPointerDown={(e) => e.stopPropagation()}
                 />
+            </Td>
+            <Td w="52px" p={1}>
+                <SongThumb hash={song.fingerprint_hash} />
             </Td>
             <Td fontWeight="bold">
                 <Text>{song.title || 'Unknown Title'}</Text>
@@ -378,7 +382,8 @@ const Library = () => {
                                         />
                                     </Th>
                                     <Th w="40px"></Th>
-                                    <Th cursor="pointer" onClick={() => setSortBy('title')}>
+                                    <Th w="52px"></Th>
+                                    <Th cursor="pointer" onClick={() => setSortBy('title')}>>
                                         Title {sortBy === 'title' && '↓'}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => setSortBy('artist')}>

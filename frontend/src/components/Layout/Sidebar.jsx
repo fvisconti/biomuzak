@@ -79,6 +79,7 @@ const Sidebar = () => {
     return (
         <Box
             w="250px"
+            flexShrink={0}
             h="100%"
             bg={bg}
             color={color}

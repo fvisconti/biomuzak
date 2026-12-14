@@ -6,8 +6,8 @@ const theme = extendTheme({
     useSystemColorMode: false,
   },
   fonts: {
-    heading: `'Iosevka', 'Consolas', 'Monaco', 'Courier New', monospace`,
-    body: `'Iosevka', 'Consolas', 'Monaco', 'Courier New', monospace`,
+    heading: `'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace`,
+    body: `'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace`,
   },
   styles: {
     global: (props) => ({
