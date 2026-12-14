@@ -53,6 +53,11 @@ AUDIO_PROCESSOR_URL=http://audio-processor:8000
 EXPORT_CONCURRENCY=4
 SIMILAR_SONGS_LIMIT=3
 
+# Folder import: read-only host mount visible inside the backend container;
+# keep both equal so one path string works on host and container.
+MUSIC_ROOT_HOST=/bigd
+MUSIC_ROOT_CONTAINER=/bigd
+
 # MinIO (required — the backend refuses to start without these; docker
 # compose maps them from MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 MINIO_ACCESS_KEY=your-minio-access-key
@@ -68,11 +73,55 @@ DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${PO
 openssl rand -base64 32
 ```
 
+### Storage backends
+
+`STORAGE_BACKEND` selects where audio lives:
+
+- **`filesystem`** (recommended for a single host): the library is served
+  straight from disk. `STORAGE_ROOT` is the library root; existing files are
+  **referenced in place — never copied**. `STORAGE_UPLOAD_DIR` is the
+  admin-provided directory where browser uploads and Tidal imports are
+  written (hash-named). Re-running a folder import re-references songs whose
+  files moved, so the library self-heals.
+- **`minio`**: object storage; every external file is copied into the bucket.
+  MinIO runs under the compose profile `minio`
+  (`docker compose --profile minio up -d`), so it costs nothing when unused.
+
+Switching backends changes what `songs.file_path` means (object name vs
+library-relative path): it is a migration, not a config flip — switch, then
+re-run a folder import to re-home every song onto the new store.
+
+### Reverse Proxy (production subdomain)
+
+Every host port docker compose publishes (Postgres, backend,
+audio-processor, frontend, MinIO API/console) is bound to `127.0.0.1` —
+the stack is designed to sit behind a host nginx, and only nginx should be
+public. Host ports are configurable: `POSTGRES_PORT`, `BACKEND_PORT`,
+`AUDIO_PROCESSOR_PORT`, `FRONTEND_PORT`, `MINIO_API_PORT`,
+`MINIO_CONSOLE_PORT`.
+
+`deploy/nginx/biomuzak.mangrovia.io.conf` is a ready-made vhost: it proxies
+everything to the frontend container (`127.0.0.1:${FRONTEND_PORT}`), whose
+nginx in turn reverse-proxies `/api/` and `/rest/` to the backend on the
+compose network (same-origin — no CORS needed). Install and issue the
+certificate with:
+
+```bash
+sudo cp deploy/nginx/biomuzak.mangrovia.io.conf /etc/nginx/sites-available/
+sudo ln -s /etc/nginx/sites-available/biomuzak.mangrovia.io.conf \
+    /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d biomuzak.mangrovia.io --redirect
+```
+
+If you change `FRONTEND_PORT`, update the `proxy_pass` port in the vhost
+and reload nginx.
+
 ## Services
 
 ### PostgreSQL (Database)
 
-**Image**: `ghcr.io/tensorchord/vchord-postgres:pg17-v0.4.2`
+**Image**: `tensorchord/vchord-suite:pg18-latest`
 **Port**: 5432
 **Volume**: `postgres_data`
 
@@ -87,9 +136,9 @@ docker compose exec postgres pg_isready -U musicuser
 
 **Build**: `./audio-processor/Dockerfile`
 **Port**: 8000
-**Dependencies**: Essentia, FastAPI, NumPy
+**Dependencies**: Essentia (TF-enabled build: `essentia-tensorflow`), FastAPI, NumPy
 
-Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`).
+Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`). The essentia dependency must stay the **TF-enabled** `essentia-tensorflow` package: the plain `essentia` PyPI wheels ship without TensorFlow bindings, so `TensorflowPredictMAEST` does not exist there.
 
 **Test Endpoint**:
 ```bash

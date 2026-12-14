@@ -7,13 +7,14 @@ Welcome to biomuzak! This guide will help you get started with your self-hosted 
 1. [Installation](#installation)
 2. [Getting Started](#getting-started)
 3. [Uploading Music](#uploading-music)
-4. [Browsing Your Library](#browsing-your-library)
-5. [Creating Playlists](#creating-playlists)
-6. [Discovering Similar Songs](#discovering-similar-songs)
-7. [Importing from Tidal](#importing-from-tidal)
-8. [Using Mobile Apps](#using-mobile-apps)
-9. [Tips & Tricks](#tips--tricks)
-10. [Troubleshooting](#troubleshooting)
+4. [Importing a local folder](#importing-a-local-folder)
+5. [Browsing Your Library](#browsing-your-library)
+6. [Creating Playlists](#creating-playlists)
+7. [Discovering Similar Songs](#discovering-similar-songs)
+8. [Importing from Tidal](#importing-from-tidal)
+9. [Using Mobile Apps](#using-mobile-apps)
+10. [Tips & Tricks](#tips--tricks)
+11. [Troubleshooting](#troubleshooting)
 
 ## Installation
 
@@ -88,6 +89,10 @@ If you are an administrator:
 
 biomuzak supports common audio formats including MP3, FLAC, AAC, OGG, and more.
 
+Files **without embedded tags** are still accepted: they are ingested with the
+filename as title (Navidrome-style) instead of being rejected, so nothing in
+your library is silently skipped.
+
 ### Web Upload
 
 1. **Navigate to the upload page**:
@@ -126,6 +131,32 @@ biomuzak automatically extracts metadata from your audio files:
 - Genre detection works best when artist names are accurate
 - Large files (FLAC) take longer to process
 
+## Importing a local folder
+
+If your music already lives on the server, admins can ingest a whole directory
+tree in one go from **Upload → Import a server folder**:
+
+1. Enter an absolute path (e.g. `/bigd/muzak`) and press **Import**.
+2. The app walks the tree and ingests every supported audio file
+   (MP3, FLAC, WAV, M4A, OGG, case-insensitive; everything else is ignored).
+3. Each **top-level folder becomes a playlist** named after the folder; files
+   in subfolders join that playlist as well. Files sitting directly in the
+   root are ingested without a playlist.
+4. Files already in the library (matched by content hash) are never stored
+   twice; an existing song is simply linked to the folder's playlist.
+
+Progress (processed / total / failed and the file being processed) is shown
+live, and the job can be cancelled while it runs. Only one import job runs at
+a time; a second start returns an error until the first finishes.
+
+Embeddings are computed **in the background**: the import finishes once the
+files are ingested and linked, then a second phase fills in the 768-dim
+vectors for every song missing one (including songs left behind by an
+cancelled run). The card shows `Embeddings: X/Y` while that phase runs, and
+the library is fully usable before it ends — "similar songs" simply gets
+better as embeddings land. The same phase can be re-run on demand with the
+admin embedding-backfill endpoint.
+
 ## Browsing Your Library
 
 ### Library View
@@ -133,6 +164,8 @@ biomuzak automatically extracts metadata from your audio files:
 The library displays all your music in a sortable, filterable table:
 
 - **Search**: Type in the search box to filter by any field
+- **Cover art**: each row shows a small thumbnail of the file's embedded
+  cover art; files without artwork get a neutral placeholder
 - **Sort**: Click column headers to sort
 - **Select**: Click on a song to play it
 - **Rate**: Click stars to rate songs (1-5 stars)
@@ -190,6 +223,10 @@ Playlists help you organize your favorite music.
 - **Reorder songs**: Drag and drop songs in the playlist — a manual order switches the playlist to that arrangement and keeps it
 - **Remove songs**: Click the **X** next to a song
 - **Delete playlist**: Click **Delete Playlist** (songs remain in your library)
+
+Playlists with many songs render 30 rows at a time; use the page-size
+selector (30/50/100) and Prev/Next to page through them. Drag-to-reorder
+works within the loaded pages and preserves the full order.
 
 ## Discovering Similar Songs
 

@@ -449,8 +449,8 @@ go test ./pkg/db -v
 ### Python Audio Processor Tests
 ```bash
 cd audio-processor
-pip install ".[test]"
-pytest test_main.py -v
+uv sync
+uv run pytest test_main.py -v
 ```
 
 ### Frontend Tests

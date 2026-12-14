@@ -8,6 +8,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Tidal device-flow fallback** behind `TIDAL_AUTH_FLOW=device`: pairing via
+  go-tiddl's device authorization (user code + approval link + background
+  wait) for deployments whose Tidal client cannot do interactive login;
+  `TIDAL_DEVICE_CLIENT_ID/SECRET` optionally override the credentials for the
+  device flow only. Pairing is gated behind `TIDAL_PAIRING_ENABLED` (default
+  off): Tidal currently rejects both known client types upstream (11102 on the
+  authorize surface, revoked device client), so the button ships greyed out
+  with an explanation until an operator re-enables it.
+- **Tidal pairing moved to the sanctioned authorization-code + PKCE flow**:
+  the device flow is officially reserved for Tidal-internal apps (error 1002),
+  so pairing now redirects through `login.tidal.com/authorize` (S256 PKCE,
+  state cookie) and exchanges the code at `/api/tidal/callback`; configure
+  `TIDAL_REDIRECT_URI` (must match the redirect registered on the Tidal
+  developer app) and `TIDAL_SCOPES` (default `search.read`). Token refresh and
+  rotation are unchanged.
+- **More Subsonic endpoints for third-party clients** (e.g. Tempo): `getSong`,
+  `getGenres`, `getLicense`, `getAlbumList`/`getAlbumList2`, `getCoverArt`,
+  `scrobble`, `getLyricsBySongId` and `getStarred2`; playlist tracks now
+  serialize under the JSON key JSON clients read (`entry`); songs carry
+  `suffix`/`contentType`/`coverArt` so players pick decoders and fetch art;
+  `getCoverArt` streams the picture embedded in the audio file (the same
+  extractor as the web thumbnails, moved to `pkg/metadata`);
+  `GetSongByID` returns the full song row.
+- **Subsonic API compatibility for third-party clients** (e.g. Tempo): all
+  `/rest` endpoints answer `f=json` in addition to XML (JSON shaped to the
+  OpenSubsonic/Tempo models), every endpoint is routable with and without the
+  `.view` suffix, and auth accepts a password, an API token, or both —
+  previously a client sending both was rejected outright.
+- **Pluggable storage backends**: `STORAGE_BACKEND=filesystem|minio`. The
+  filesystem backend serves the library straight from disk and **references
+  files in place — no hard copies**; browser uploads and Tidal imports go to
+  the admin-provided `STORAGE_UPLOAD_DIR`. MinIO stays available as an
+  option under the compose profile `minio`. The dead `GetPresignedURL`
+  method left the storage interface; a new `Reference` operation lets
+  backends expose existing files without copying.
+- **Song thumbnails**: `GET /api/artwork/{fingerprint_hash}` streams the cover
+  picture embedded in a song's audio file (FLAC/MP3/M4A/OGG via dhowden/tag,
+  cached in-process). Library and playlist rows render a 40 px thumbnail;
+  songs without embedded art show a neutral placeholder. The hash is an
+  unguessable capability URL, so plain `<img>` tags work without auth
+  headers; `fingerprint_hash` is now part of the song JSON.
+- **`GET /api/admin/import-folder/active`**: the Upload page card now resumes
+  showing a running import job (progress and Cancel) when it is opened
+  mid-import, instead of failing with "an import job is already running".
+- **Playlist pagination**: playlists render 30 rows at a time with a
+  30/50/100 selector and Prev/Next paging; drag-to-reorder still operates on
+  the full song list, so order stays intact across pages.
+- **Admins can import a server-side music folder** (`POST /api/admin/import-folder`,
+  status + cancel alongside, and an "Import a server folder" card on the Upload
+  page): the app walks the given root, ingests every supported audio file
+  through the normal pipeline (metadata, MinIO, embedding), and files each song
+  into a playlist named after its **top-level folder** (loose files get no
+  playlist). Content-hash dedup means re-importing never stores a song twice;
+  existing songs are linked to the playlist instead. The tree reaches the
+  backend through a read-only bind mount (`MUSIC_ROOT_HOST` /
+  `MUSIC_ROOT_CONTAINER`, default `/bigd` on both sides). Progress and
+  cancellation follow the same job model as the embedding backfill.
 - **BREAKING** — **MAEST embeddings replace the hand-rolled 38-dim features**
   ("similar songs" quality upgrade, done while the local database was empty
   so no re-embed was needed): the audio-processor now runs Essentia's MAEST
@@ -26,6 +83,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VECTOR(768)` with a rebuilt `vchordrq` cosine index.
 
 ### Changed
+- **Deleting a song never destroys library files**: with the filesystem
+  backend a song's path is a reference to the user's own file, so
+  `DeleteObject` now removes only app-owned uploads (the upload directory).
+  Removing a song unlinks it from the library; the original file stays put.
+- **Folder walks skip hidden entries**: `._*` AppleDouble artifacts,
+  `.DS_Store` and hidden directories are not music and are no longer
+  ingested (566 junk rows and 570 artifact files cleaned from a live
+  library during the rollout).
+- **Untagged files are ingested Navidrome-style**: a file without parsable
+  tags is stored with a filename-derived title instead of being rejected
+  with "no tags found"; duration still comes from the container header.
+- **Embedding calls retry transient worker deaths**: under parallel load an
+  audio-processor worker can die mid-request (EOF / connection reset);
+  the client now retries up to three times with a growing backoff, and
+  backfill failures are logged with the song id instead of vanishing.
+- **The embedding backfill runs four embeddings concurrently** (matching the
+  audio-processor's uvicorn worker count) instead of one at a time.
+- **The UI font is now self-hosted JetBrains Mono**: the Iosevka webfont was
+  loaded from an external CDN (github.io), making the app depend on a third
+  party for its look; the font now ships with the build and the theme uses a
+  JetBrains Mono → system-monospace stack.
+- **The Tidal connect button is disabled until the server has credentials**:
+  `/api/config` now reports `tidal_configured`, so the UI explains the missing
+  `TIDAL_CLIENT_ID`/`TIDAL_CLIENT_SECRET` upfront instead of letting the user
+  click into a 503.
+- **Folder import is now two-phase and parallel**: phase 1 ingests every file
+  (metadata, storage, playlist links) with four concurrent workers and no
+  embedding calls, so a big library is browsable in minutes instead of hours;
+  phase 2 then generates embeddings in the background for every song missing
+  one — this run's songs plus leftovers from interrupted runs — with the same
+  four-way pool. The audio-processor runs four uvicorn workers with capped
+  CPU threads to serve them.
 - `EmbeddingDim` is 768 (was 38) — the Go guard rejects any other width
   before SQL. Existing deployments with 38-dim rows must re-run the
   embedding backfill after the migration.
@@ -35,6 +124,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the plan named (which is Python-only). Uses each user's stored OAuth tokens
   and persists refreshed/rotated tokens automatically. Import behaviour
   (link-paste, dedup, genre matching, tagging) is unchanged.
+- **Deployment hardening**: every host port docker compose publishes
+  (Postgres, backend, audio-processor, frontend, MinIO) is now bound to
+  `127.0.0.1` only — the stack is meant to sit behind a reverse proxy, and
+  nothing but the proxy should be reachable. The MinIO API/console host
+  ports are configurable (`MINIO_API_PORT`, `MINIO_CONSOLE_PORT`). Added
+  `deploy/nginx/biomuzak.mangrovia.io.conf` and a reverse-proxy section in
+  `docs/DOCKER.md` for publishing the app under a dedicated subdomain.
+- **audio-processor now uses [uv](https://docs.astral.sh/uv/) instead of
+  Poetry**: dependencies live in PEP 621 `pyproject.toml` with a committed
+  `uv.lock`, so Docker builds (`uv sync --frozen`) are reproducible for the
+  first time; dev tools (pytest, httpx, pytest-asyncio, ruff) moved to the
+  `[dependency-groups]` dev group. Local workflow: `uv sync`, then
+  `uv run pytest` / `uv run ruff check`.
+- **Postgres volume moved to `/var/lib/postgresql`** in docker compose —
+  the `tensorchord/vchord-suite:pg18` image (postgres 18+) rejects the legacy
+  `/var/lib/postgresql/data` mount at startup. Fresh volumes initialise
+  cleanly; an existing data directory at the old path must be moved into a
+  major-version subdirectory (or dumped/restored) before starting the new
+  image.
 
 ### Removed
 - The 38-dim MFCC/spectral-contrast pipeline (`es.Extractor` + min-max
@@ -45,6 +153,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   go-tiddl (see Changed above).
 
 ### Fixed
+- **The sidebar no longer collapses**: it was a flex item without
+  `flex-shrink: 0`, so wide pages (the library table) squeezed it from 250 px
+  to nothing — "the sidebar disappears". The content column now has
+  `min-width: 0`, so tables scroll inside their column instead.
+- **Song durations are stored again**: dhowden/tag exposes no duration API,
+  so imports saved 0 and the library showed 0:00 (the player hid it by
+  reading the browser's audio metadata). A small container-header parser
+  (FLAC STREAMINFO, MP3 frame, M4A mvhd) fills duration at ingest, and
+  re-imports refill older rows that stored 0.
+- **Duplicate player bar removed**: App and MainLayout each rendered one.
+- **Docker build context no longer carries the music tree**: `.dockerignore`
+  now excludes `minio_data/` and `audio-processor/`; backend builds were
+  transferring tens of GB of object-storage data on every run.
+- **Uploads failed at the embedding step (500)**: the PyPI `essentia` wheels
+  ship without TensorFlow bindings, so `es.TensorflowPredictMAEST` did not
+  exist in any published wheel and MAEST inference could never run inside the
+  container. Masked until now because the unit tests mock essentia; the
+  Poetry setup had the same gap (no lockfile, same wheel). The
+  audio-processor now depends on `essentia-tensorflow` — the TF-enabled build
+  of the same module, pinned by `uv.lock` — verified end-to-end: upload →
+  768-dim L2-normalized embedding stored and indexed.
+- **Migration 0010's vchord index options were unparseable by vchord 1.1.1**
+  (`tensorchord/vchord-suite:pg18-latest`): the options string was a JSON-style
+  object, but the engine parses it as TOML, and the options live in nested
+  positions (`build.internal.spherical_centroids`, top-level
+  `residual_quantization`). The migration never applied successfully on this
+  stack, so it is fixed in place; fresh databases now reach the 768-dim
+  embeddings table and the vchordrq index builds. The verified option shape is
+  documented in `.github/instructions/vchord.instructions.md`.
+- The backend Dockerfile built with `golang:1.24-alpine`, which cannot compile
+  a module whose `go` directive is 1.25 (`GOTOOLCHAIN=local`): the builder
+  image is now `golang:1.25-alpine`, matching `go.mod`.
 - **Export jobs now actually export**: two bugs made `POST /api/export` fail
   or silently export nothing. Song resolution passed a Go slice as a single
   SQL array parameter, which the driver cannot convert — every export died

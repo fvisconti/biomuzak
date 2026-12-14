@@ -53,10 +53,14 @@ When a decision here and the docs disagree, the docs win: update this file and
    partitioning" and is correct below ~100k rows. For a single-level list the docs
    require `lists >= 4 * N` (N = rows): fewer partitions than that makes a probe cost
    more than it saves. Use two levels (`[a, b]`) only when a corpus outgrows one.
-3. **Cosine models set `spherical_centroids = true` and `residual_quantization =
-   true`.** Both default to `false`; the vendor's tuning guidance enables both for
-   cosine. `residual_quantization` is unsupported on RaBitQ indexes — pick one, never
-   both, or the build fails.
+3. **Cosine models enable spherical centroids and residual quantization.** Both
+   default to `false`; the vendor's tuning guidance enables both for cosine. On
+   vchord 1.1.1 the options string is **TOML** and the two live in different
+   places: `build.internal.spherical_centroids = true` (nested under the
+   internal build source) and `residual_quantization = true` (a flattened
+   top-level index option — the schema is `src/index/vchordrq/types.rs`
+   upstream). `residual_quantization` is unsupported on RaBitQ indexes — pick
+   one, never both, or the build fails.
 4. **`vchordrq.probes` must have the same shape as `lists`.** `lists = []` ⇒ probes
    empty; `lists = [11, 22]` ⇒ `2,4` or `4,8`; `3`, `7,8,9`, `5,5,5,5` are errors, not
    clamped values. Never carry a scalar probe count over to a two-level index.
@@ -94,7 +98,10 @@ When a decision here and the docs disagree, the docs win: update this file and
     width or the distance is meaningless.
 11. **Verify the version; do not trust the floating tag.** `pg18-latest` is a moving
     target and every option above is version-dependent. A production deployment pins a
-    dated tag.
+    dated tag. Verified snapshot (2026-12-12): vchord **1.1.1** accepts the option
+    shape used by migration 0010 (TOML; `build.internal.*` nesting; top-level
+    `residual_quantization`), confirmed against the shipped binary and upstream
+    `tests/vchordrq/options.slt`.
 
 ## Defect pairs
 
