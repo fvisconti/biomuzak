@@ -50,6 +50,11 @@ build
 # Uploads (don't copy to image)
 uploads
 
+# Object-storage data and the Python service live outside every image build;
+# transferring minio_data/ alone is tens of GB of context.
+minio_data
+audio-processor
+
 # Temporary files
 tmp
 temp
