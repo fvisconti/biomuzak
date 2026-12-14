@@ -34,12 +34,12 @@ func parseSongIDs(raw string) ([]int, error) {
 func (h *Handler) GetPlaylists(w http.ResponseWriter, r *http.Request) {
 	userID, ok := GetUserIDFromContext(r.Context())
 	if !ok {
-		failWith(w, 40, "Unauthorized")
+		failWith(w, r, 40, "Unauthorized")
 		return
 	}
 	playlists, err := db.GetUserPlaylists(h.DB, userID)
 	if err != nil {
-		failWith(w, 0, "Failed to get playlists")
+		failWith(w, r, 0, "Failed to get playlists")
 		return
 	}
 	list := &PlaylistList{}
@@ -48,7 +48,7 @@ func (h *Handler) GetPlaylists(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.PlaylistList = list
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // playlistToSubsonic converts a stored playlist to the Subsonic model.
@@ -66,59 +66,60 @@ func playlistToSubsonic(p *models.Playlist) SubsonicPlaylist {
 func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 	userID, ok := GetUserIDFromContext(r.Context())
 	if !ok {
-		failWith(w, 40, "Unauthorized")
+		failWith(w, r, 40, "Unauthorized")
 		return
 	}
 	playlistID, err := strconv.Atoi(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 10, "Required parameter 'id' is missing or invalid")
+		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
 	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
-		failWith(w, 70, "Playlist not found")
+		failWith(w, r, 70, "Playlist not found")
 		return
 	}
 	songs, err := db.GetPlaylistSongs(h.DB, playlistID, "added_at")
 	if err != nil {
-		failWith(w, 0, "Failed to get playlist songs")
+		failWith(w, r, 0, "Failed to get playlist songs")
 		return
 	}
 	sp := playlistToSubsonic(playlist)
 	for _, ps := range songs {
 		sp.Songs = append(sp.Songs, toSong(&ps.Song, r))
 	}
+	sp.Entries = sp.Songs
 	response := NewOkResponse()
 	response.SubsonicPlaylist = &sp
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // CreatePlaylist is the /rest/createPlaylist.view handler.
 func (h *Handler) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	userID, ok := GetUserIDFromContext(r.Context())
 	if !ok {
-		failWith(w, 40, "Unauthorized")
+		failWith(w, r, 40, "Unauthorized")
 		return
 	}
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		failWith(w, 10, "Required parameter 'name' is missing")
+		failWith(w, r, 10, "Required parameter 'name' is missing")
 		return
 	}
 	playlist, err := db.CreatePlaylist(h.DB, userID, name)
 	if err != nil {
-		failWith(w, 0, "Failed to create playlist")
+		failWith(w, r, 0, "Failed to create playlist")
 		return
 	}
 	if raw := r.URL.Query().Get("songId"); raw != "" {
 		ids, err := parseSongIDs(raw)
 		if err != nil {
-			failWith(w, 10, "Invalid songId list")
+			failWith(w, r, 10, "Invalid songId list")
 			return
 		}
 		for i, id := range ids {
 			if err := db.AddSongToPlaylist(h.DB, playlist.ID, id, i+1); err != nil {
-				failWith(w, 0, "Failed to add song to playlist")
+				failWith(w, r, 0, "Failed to add song to playlist")
 				return
 			}
 		}
@@ -128,7 +129,7 @@ func (h *Handler) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 		ID:   strconv.Itoa(playlist.ID),
 		Name: playlist.Name,
 	}
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // UpdatePlaylist is the /rest/updatePlaylist.view handler: rename and/or
@@ -136,17 +137,17 @@ func (h *Handler) CreatePlaylist(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) UpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	userID, ok := GetUserIDFromContext(r.Context())
 	if !ok {
-		failWith(w, 40, "Unauthorized")
+		failWith(w, r, 40, "Unauthorized")
 		return
 	}
 	playlistID, err := strconv.Atoi(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 10, "Required parameter 'id' is missing or invalid")
+		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
 	// Ownership check up front.
 	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
-		failWith(w, 70, "Playlist not found")
+		failWith(w, r, 70, "Playlist not found")
 		return
 	}
 
@@ -154,7 +155,7 @@ func (h *Handler) UpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 		err := db.UpdatePlaylistFields(h.DB, userID, playlistID,
 			sql.NullString{String: name, Valid: true}, sql.NullString{})
 		if err != nil {
-			failWith(w, 0, "Failed to update playlist")
+			failWith(w, r, 0, "Failed to update playlist")
 			return
 		}
 	}
@@ -162,51 +163,51 @@ func (h *Handler) UpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("songId"); raw != "" {
 		ids, err := parseSongIDs(raw)
 		if err != nil {
-			failWith(w, 10, "Invalid songId list")
+			failWith(w, r, 10, "Invalid songId list")
 			return
 		}
 		current, err := db.GetPlaylistSongs(h.DB, playlistID, "position")
 		if err != nil {
-			failWith(w, 0, "Failed to update playlist songs")
+			failWith(w, r, 0, "Failed to update playlist songs")
 			return
 		}
 		for _, ps := range current {
 			if err := db.RemoveSongFromPlaylist(h.DB, playlistID, ps.Song.ID); err != nil {
-				failWith(w, 0, "Failed to update playlist songs")
+				failWith(w, r, 0, "Failed to update playlist songs")
 				return
 			}
 		}
 		for i, id := range ids {
 			if err := db.AddSongToPlaylist(h.DB, playlistID, id, i+1); err != nil {
-				failWith(w, 0, "Failed to update playlist songs")
+				failWith(w, r, 0, "Failed to update playlist songs")
 				return
 			}
 		}
 	}
 	response := NewOkResponse()
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // DeletePlaylist is the /rest/deletePlaylist.view handler.
 func (h *Handler) DeletePlaylist(w http.ResponseWriter, r *http.Request) {
 	userID, ok := GetUserIDFromContext(r.Context())
 	if !ok {
-		failWith(w, 40, "Unauthorized")
+		failWith(w, r, 40, "Unauthorized")
 		return
 	}
 	playlistID, err := strconv.Atoi(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 10, "Required parameter 'id' is missing or invalid")
+		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
 	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
-		failWith(w, 70, "Playlist not found")
+		failWith(w, r, 70, "Playlist not found")
 		return
 	}
 	if err := db.DeletePlaylist(h.DB, userID, playlistID); err != nil {
-		failWith(w, 0, "Failed to delete playlist")
+		failWith(w, r, 0, "Failed to delete playlist")
 		return
 	}
 	response := NewOkResponse()
-	respondWithXML(w, response)
+	respond(w, r, response)
 }

@@ -2,11 +2,14 @@ package subsonic
 
 import (
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"go-postgres-example/pkg/config"
 	"go-postgres-example/pkg/db"
+	"go-postgres-example/pkg/metadata"
 	"go-postgres-example/pkg/models"
 )
 
@@ -19,21 +22,51 @@ func toSong(s *models.Song, r *http.Request) Song {
 		scheme = "https"
 	}
 	return Song{
-		ID:        strconv.Itoa(s.ID),
-		Parent:    albumID,
-		IsDir:     false,
-		Title:     s.Title,
-		Album:     s.Album,
-		Artist:    s.Artist,
-		AlbumID:   albumID,
-		Year:      s.Year,
-		Genre:     s.Genre,
-		Duration:  s.Duration,
-		Bitrate:   s.Bitrate,
-		Size:      s.FileSize,
-		Created:   s.LastModified.UTC().Format(time.RFC3339),
-		StreamURL: scheme + "://" + r.Host + "/rest/stream.view?id=" + strconv.Itoa(s.ID),
-		IsVideo:   false,
+		ID:          strconv.Itoa(s.ID),
+		Parent:      albumID,
+		IsDir:       false,
+		Title:       s.Title,
+		Album:       s.Album,
+		Artist:      s.Artist,
+		AlbumID:     albumID,
+		Year:        s.Year,
+		Genre:       s.Genre,
+		Duration:    s.Duration,
+		Bitrate:     s.Bitrate,
+		Size:        s.FileSize,
+		Created:     s.LastModified.UTC().Format(time.RFC3339),
+		StreamURL:   scheme + "://" + r.Host + "/rest/stream.view?id=" + strconv.Itoa(s.ID),
+		IsVideo:     false,
+		CoverArt:    s.FingerprintHash,
+		Suffix:      suffixForPath(s.FilePath),
+		ContentType: contentTypeForPath(s.FilePath),
+	}
+}
+
+// suffixForPath returns the bare file extension (no dot), "" when absent.
+func suffixForPath(path string) string {
+	ext := strings.TrimPrefix(filepath.Ext(path), ".")
+	return strings.ToLower(ext)
+}
+
+// contentTypeForPath maps a file extension to its MIME type so clients can
+// choose a decoder without probing bytes.
+func contentTypeForPath(path string) string {
+	switch suffixForPath(path) {
+	case "flac":
+		return "audio/flac"
+	case "mp3":
+		return "audio/mpeg"
+	case "m4a", "aac", "mp4":
+		return "audio/mp4"
+	case "ogg", "oga":
+		return "audio/ogg"
+	case "opus":
+		return "audio/opus"
+	case "wav":
+		return "audio/wav"
+	default:
+		return ""
 	}
 }
 
@@ -54,8 +87,8 @@ func albumFromSongs(artist, name string, songs []*models.Song) *Album {
 }
 
 // failWith responds with a Subsonic error.
-func failWith(w http.ResponseWriter, code int, message string) {
-	respondWithXML(w, &Response{
+func failWith(w http.ResponseWriter, r *http.Request, code int, message string) {
+	respond(w, r, &Response{
 		Status:  "failed",
 		Version: "1.16.1",
 		XMLNS:   "http://subsonic.org/restapi",
@@ -68,7 +101,7 @@ func failWith(w http.ResponseWriter, code int, message string) {
 func (h *Handler) GetSimilarSongs(w http.ResponseWriter, r *http.Request) {
 	songID, err := strconv.Atoi(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 10, "Required parameter 'id' is missing or invalid")
+		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
 	limit := h.Cfg.SimilarSongsLimit
@@ -78,12 +111,12 @@ func (h *Handler) GetSimilarSongs(w http.ResponseWriter, r *http.Request) {
 
 	embedding, err := db.GetSongEmbedding(h.DB, songID)
 	if err != nil {
-		failWith(w, 70, "Song not found")
+		failWith(w, r, 70, "Song not found")
 		return
 	}
 	songs, err := db.FindSimilarSongs(h.DB, songID, embedding, limit)
 	if err != nil {
-		failWith(w, 0, "Failed to find similar songs")
+		failWith(w, r, 0, "Failed to find similar songs")
 		return
 	}
 
@@ -93,14 +126,14 @@ func (h *Handler) GetSimilarSongs(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.SimilarSongs = result
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // GetAlbums is the /rest/getAlbums.view handler.
 func (h *Handler) GetAlbums(w http.ResponseWriter, r *http.Request) {
 	albums, err := db.GetAllAlbums(r.Context(), h.DB)
 	if err != nil {
-		failWith(w, 0, "Failed to get albums")
+		failWith(w, r, 0, "Failed to get albums")
 		return
 	}
 	list := &AlbumList{}
@@ -112,21 +145,27 @@ func (h *Handler) GetAlbums(w http.ResponseWriter, r *http.Request) {
 			ArtistID: makeArtistID(a.Artist),
 		})
 	}
+	list.AlbumsAlt = list.Albums
 	response := NewOkResponse()
-	response.AlbumList = list
-	respondWithXML(w, response)
+	// getAlbumList2 shares this handler; the response key differs.
+	if strings.Contains(r.URL.Path, "List2") {
+		response.AlbumList2 = list
+	} else {
+		response.AlbumList = list
+	}
+	respond(w, r, response)
 }
 
 // GetAlbum is the /rest/getAlbum.view handler.
 func (h *Handler) GetAlbum(w http.ResponseWriter, r *http.Request) {
 	artist, albumName, err := parseAlbumID(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 70, "Album not found")
+		failWith(w, r, 70, "Album not found")
 		return
 	}
 	songs, err := db.GetSongsByAlbum(r.Context(), h.DB, artist, albumName)
 	if err != nil || len(songs) == 0 {
-		failWith(w, 70, "Album not found")
+		failWith(w, r, 70, "Album not found")
 		return
 	}
 	album := albumFromSongs(artist, albumName, songs)
@@ -135,14 +174,14 @@ func (h *Handler) GetAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.Album = album
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // GetArtists is the /rest/getArtists.view handler.
 func (h *Handler) GetArtists(w http.ResponseWriter, r *http.Request) {
 	artists, err := db.GetArtistList(r.Context(), h.DB)
 	if err != nil {
-		failWith(w, 0, "Failed to get artists")
+		failWith(w, r, 0, "Failed to get artists")
 		return
 	}
 	list := &ArtistList{}
@@ -155,19 +194,19 @@ func (h *Handler) GetArtists(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.ArtistList = list
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // GetArtist is the /rest/getArtist.view handler.
 func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 	artistName, err := parseArtistID(r.URL.Query().Get("id"))
 	if err != nil {
-		failWith(w, 70, "Artist not found")
+		failWith(w, r, 70, "Artist not found")
 		return
 	}
 	albums, err := db.GetAlbumsByArtist(r.Context(), h.DB, artistName)
 	if err != nil || len(albums) == 0 {
-		failWith(w, 70, "Artist not found")
+		failWith(w, r, 70, "Artist not found")
 		return
 	}
 	artist := &Artist{ID: makeArtistID(artistName), Name: artistName, AlbumCount: len(albums)}
@@ -181,7 +220,7 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.Artist = artist
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // GetChildren is the /rest/getChildren.view handler. Depending on the id
@@ -193,7 +232,7 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case id == "":
-		failWith(w, 10, "Required parameter 'id' is missing")
+		failWith(w, r, 10, "Required parameter 'id' is missing")
 		return
 	case id == "1":
 		// The single root music folder (advertised by getMusicFolders):
@@ -205,17 +244,17 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 		// A song id: return the album containing it.
 		songID, err := strconv.Atoi(id)
 		if err != nil {
-			failWith(w, 70, "Not found")
+			failWith(w, r, 70, "Not found")
 			return
 		}
 		song, err := db.GetSongFull(r.Context(), h.DB, songID)
 		if err != nil {
-			failWith(w, 70, "Not found")
+			failWith(w, r, 70, "Not found")
 			return
 		}
 		songs, err := db.GetSongsByAlbum(r.Context(), h.DB, song.Artist, song.Album)
 		if err != nil {
-			failWith(w, 0, "Failed to load album")
+			failWith(w, r, 0, "Failed to load album")
 			return
 		}
 		album := albumFromSongs(song.Artist, song.Album, songs)
@@ -227,7 +266,7 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 		if artist, albumName, err := parseAlbumID(id); err == nil {
 			songs, err := db.GetSongsByAlbum(r.Context(), h.DB, artist, albumName)
 			if err != nil || len(songs) == 0 {
-				failWith(w, 70, "Not found")
+				failWith(w, r, 70, "Not found")
 				return
 			}
 			album := albumFromSongs(artist, albumName, songs)
@@ -235,13 +274,13 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 				album.Songs = append(album.Songs, toSong(s, r))
 			}
 			response.Album = album
-			respondWithXML(w, response)
+			respond(w, r, response)
 			return
 		}
 		if artistName, err := parseArtistID(id); err == nil {
 			albums, err := db.GetAlbumsByArtist(r.Context(), h.DB, artistName)
 			if err != nil || len(albums) == 0 {
-				failWith(w, 70, "Not found")
+				failWith(w, r, 70, "Not found")
 				return
 			}
 			artist := &Artist{ID: makeArtistID(artistName), Name: artistName, AlbumCount: len(albums)}
@@ -254,19 +293,56 @@ func (h *Handler) GetChildren(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 			response.Artist = artist
-			respondWithXML(w, response)
+			respond(w, r, response)
 			return
 		}
-		failWith(w, 70, "Not found")
+		failWith(w, r, 70, "Not found")
 	}
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
-// GetArtwork is the /rest/getArtwork.view handler. biomuzak stores no cover
-// art, so clients get a clean "not found" (Subsonic error 70) and fall back
-// to their defaults.
+// GetArtwork is the /rest/getCoverArt (and getArtwork) handler: streams the
+// cover picture embedded in the song identified by fingerprint hash.
 func (h *Handler) GetArtwork(w http.ResponseWriter, r *http.Request) {
-	failWith(w, 70, "Cover art not found")
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		failWith(w, r, 10, "Required parameter 'id' is missing")
+		return
+	}
+	if h.DB == nil {
+		failWith(w, r, 70, "Cover art not found")
+		return
+	}
+	var filePath string
+	err := h.DB.QueryRow(
+		"SELECT file_path FROM songs WHERE fingerprint_hash = $1", id,
+	).Scan(&filePath)
+	if err != nil {
+		failWith(w, r, 70, "Cover art not found")
+		return
+	}
+	if h.Storage == nil {
+		failWith(w, r, 0, "Storage is not configured")
+		return
+	}
+	f, err := h.Storage.GetFileStream(r.Context(), filePath)
+	if err != nil {
+		failWith(w, r, 70, "Cover art not found")
+		return
+	}
+	defer f.Close()
+	mime, data, ok := metadata.ExtractPicture(f)
+	if !ok {
+		failWith(w, r, 70, "Cover art not found")
+		return
+	}
+	if mime == "" {
+		mime = http.DetectContentType(data)
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	w.Write(data)
 }
 
 // GetRandomSongs is the /rest/getRandomSongs.view handler.
@@ -279,7 +355,7 @@ func (h *Handler) GetRandomSongs(w http.ResponseWriter, r *http.Request) {
 	}
 	songs, err := db.GetRandomSongs(r.Context(), h.DB, limit)
 	if err != nil {
-		failWith(w, 0, "Failed to get random songs")
+		failWith(w, r, 0, "Failed to get random songs")
 		return
 	}
 	result := &RandomSongsResult{}
@@ -288,5 +364,5 @@ func (h *Handler) GetRandomSongs(w http.ResponseWriter, r *http.Request) {
 	}
 	response := NewOkResponse()
 	response.RandomSongs = result
-	respondWithXML(w, response)
+	respond(w, r, response)
 }

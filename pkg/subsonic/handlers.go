@@ -2,7 +2,9 @@ package subsonic
 
 import (
 	"database/sql"
+	"encoding/json"
 	"encoding/xml"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -28,7 +30,7 @@ func NewHandler(db *sql.DB, cfg *config.Config, storage storage.StorageService) 
 
 // Ping is a handler for the /rest/ping.view endpoint
 func (h *Handler) Ping(w http.ResponseWriter, r *http.Request) {
-	respondWithXML(w, NewOkResponse())
+	respond(w, r, NewOkResponse())
 }
 
 // GetMusicFolders is a handler for the /rest/getMusicFolders.view endpoint
@@ -39,14 +41,14 @@ func (h *Handler) GetMusicFolders(w http.ResponseWriter, r *http.Request) {
 			{ID: 1, Name: "Music"},
 		},
 	}
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // GetIndexes is a handler for the /rest/getIndexes.view endpoint
 func (h *Handler) GetIndexes(w http.ResponseWriter, r *http.Request) {
 	artists, err := db.GetAllArtists(h.DB)
 	if err != nil {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    0,
@@ -87,14 +89,14 @@ func (h *Handler) GetIndexes(w http.ResponseWriter, r *http.Request) {
 		Indexes: indexes,
 	}
 
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // Search3 is a handler for the /rest/search3.view endpoint
 func (h *Handler) Search3(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("query")
 	if query == "" {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    10,
@@ -106,7 +108,7 @@ func (h *Handler) Search3(w http.ResponseWriter, r *http.Request) {
 
 	artists, albums, songs, err := db.Search(h.DB, query)
 	if err != nil {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    0,
@@ -140,14 +142,14 @@ func (h *Handler) Search3(w http.ResponseWriter, r *http.Request) {
 		response.SearchResult3.Songs = append(response.SearchResult3.Songs, toSong(song, r))
 	}
 
-	respondWithXML(w, response)
+	respond(w, r, response)
 }
 
 // Stream is a handler for the /rest/stream.view endpoint
 func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if id == "" {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    10,
@@ -159,7 +161,7 @@ func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 
 	songID, err := strconv.Atoi(id)
 	if err != nil {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    70,
@@ -172,7 +174,7 @@ func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	// Auth check. The catalog is shared, so any authenticated user can stream
 	// any track.
 	if _, ok := GetUserIDFromContext(r.Context()); !ok {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    40,
@@ -184,7 +186,7 @@ func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 
 	filePath, err := db.GetSongFilePath(r.Context(), h.DB, songID)
 	if err != nil {
-		respondWithXML(w, &Response{
+		respond(w, r, &Response{
 			Status: "failed",
 			Error: &Error{
 				Code:    70,
@@ -206,10 +208,26 @@ func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filePath, time.Time{}, fileStream)
 }
 
+// respond writes a Subsonic response in the format the client asked for:
+// f=json yields JSON ({"subsonic-response": ...}); anything else stays XML.
+func respond(w http.ResponseWriter, r *http.Request, data interface{}) {
+	if r.URL.Query().Get("f") == "json" {
+		w.Header().Set("Content-Type", "application/json; charset=UTF-8")
+		if err := json.NewEncoder(w).Encode(struct {
+			SubsonicResponse interface{} `json:"subsonic-response"`
+		}{data}); err != nil {
+			http.Error(w, "Failed to encode JSON", http.StatusInternalServerError)
+		}
+		return
+	}
+	respondWithXML(w, data)
+}
+
 func respondWithXML(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "text/xml; charset=UTF-8")
 	err := xml.NewEncoder(w).Encode(data)
 	if err != nil {
+		log.Printf("subsonic: XML encode failed: %v", err)
 		http.Error(w, "Failed to encode XML", http.StatusInternalServerError)
 	}
 }
