@@ -47,6 +47,9 @@ func (m *mockExportStorage) DeleteObject(ctx context.Context, objectName string)
 func (m *mockExportStorage) TagObject(ctx context.Context, objectName string, tags map[string]string) error {
 	return nil
 }
+func (m *mockExportStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (m *mockExportStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return nil, nil
 }
@@ -86,7 +89,7 @@ func TestExportJobSurvivesRequestContext(t *testing.T) {
 	subsonicHandler := subsonic.NewHandler(db, cfg, nil)
 	exportHandler := handlers.NewExportHandler(db, cfg, ms, 1)
 
-	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, exportHandler, nil, nil, "")
+	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, exportHandler, nil, nil, nil, nil, "")
 
 	token, _ := auth.GenerateJWT(1, "test-secret")
 

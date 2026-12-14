@@ -177,7 +177,13 @@ func (h *UploadHandler) processDirectory(dir string, processor metadata.Processo
 			return err
 		}
 		if info.IsDir() {
+			if path != dir && strings.HasPrefix(info.Name(), ".") {
+				return filepath.SkipDir
+			}
 			return nil // Skip directories
+		}
+		if strings.HasPrefix(info.Name(), ".") {
+			return nil // filesystem artifacts are not music
 		}
 
 		if isSupportedAudioFile(path) {

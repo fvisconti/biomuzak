@@ -165,3 +165,34 @@ func GetRandomSongs(ctx context.Context, db *sql.DB, limit int) ([]*models.Song,
 	}
 	return songs, rows.Err()
 }
+
+// GenreCount is one genre with library counts.
+type GenreCount struct {
+	Name       string
+	SongCount  int
+	AlbumCount int
+}
+
+// GetGenreCounts returns every genre with the number of songs and albums in it.
+func GetGenreCounts(ctx context.Context, db *sql.DB) ([]GenreCount, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT g.name, COUNT(DISTINCT s.id) AS song_count, COUNT(DISTINCT s.album) AS album_count
+		FROM genres g
+		LEFT JOIN songs s ON s.genre_id = g.id
+		GROUP BY g.name
+		ORDER BY g.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []GenreCount
+	for rows.Next() {
+		var g GenreCount
+		if err := rows.Scan(&g.Name, &g.SongCount, &g.AlbumCount); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

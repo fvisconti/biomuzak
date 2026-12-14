@@ -47,7 +47,7 @@ func TestGetLibraryHandler(t *testing.T) {
 	songHandler := handlers.NewSongHandler(db, cfg, nil)
 	subsonicHandler := subsonic.NewHandler(db, cfg, nil)
 	streamHandler := handlers.NewStreamHandler(db, cfg, nil)
-	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, nil, nil, nil, "")
+	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, nil, nil, nil, nil, nil, "")
 
 	// Create a new request
 	token, _ := auth.GenerateJWT(1, "default-secret")
@@ -85,7 +85,7 @@ func TestRateSongHandler(t *testing.T) {
 	songHandler := handlers.NewSongHandler(db, cfg, nil)
 	subsonicHandler := subsonic.NewHandler(db, cfg, nil)
 	streamHandler := handlers.NewStreamHandler(db, cfg, nil)
-	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, nil, nil, nil, "")
+	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, nil, nil, nil, nil, nil, nil, "")
 
 	// Create a new request
 	token, _ := auth.GenerateJWT(1, "default-secret")
@@ -127,6 +127,9 @@ func (s *fakeGenreTagStorage) TagObject(ctx context.Context, objectName string, 
 	}
 	s.tagged[objectName] = tags
 	return nil
+}
+func (s *fakeGenreTagStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
 }
 func (s *fakeGenreTagStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	if s.existing == nil {

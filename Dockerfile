@@ -1,5 +1,5 @@
-# Build stage
-FROM golang:1.24-alpine AS builder
+# Build stage (must satisfy the go directive in go.mod)
+FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
 

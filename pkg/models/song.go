@@ -8,9 +8,9 @@ import (
 // Song represents a song in the database
 type Song struct {
 	ID int `json:"id"`
-	// Server-internal fields — never serialized to clients (file paths and
-	// the dedup fingerprint would leak the storage layout; prime directive 5).
-	FingerprintHash string        `json:"-"`
+	// FingerprintHash is public by design: it keys the artwork capability
+	// URL (GET /api/artwork/{hash}). File paths stay server-internal.
+	FingerprintHash string        `json:"fingerprint_hash"`
 	FilePath        string        `json:"-"`
 	Title           string        `json:"title"`
 	Artist          string        `json:"artist"`

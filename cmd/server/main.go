@@ -44,11 +44,11 @@ func main() {
 		log.Fatal("JWT_SECRET must be at least 16 characters")
 	}
 
-	// Object-storage credentials are secrets: there is no meaningful default
-	// (directive 3). Missing MINIO_ACCESS_KEY / MINIO_SECRET_KEY fail fast at
+	// Object-storage credentials are secrets for the minio backend: there is
+	// no meaningful default (directive 3). Missing credentials fail fast at
 	// boot instead of silently trying well-known credentials.
-	if cfg.MinIOAccessKey == "" || cfg.MinIOSecretKey == "" {
-		log.Fatal("MINIO_ACCESS_KEY and MINIO_SECRET_KEY are required")
+	if cfg.StorageBackend == "minio" && (cfg.MinIOAccessKey == "" || cfg.MinIOSecretKey == "") {
+		log.Fatal("MINIO_ACCESS_KEY and MINIO_SECRET_KEY are required for STORAGE_BACKEND=minio")
 	}
 
 	// Connect to the database
@@ -58,16 +58,29 @@ func main() {
 	}
 	defer conn.Close()
 
-	// Initialize storage
-	minioStorage, err := storage.NewMinIOStorage(
-		cfg.MinIOEndpoint,
-		cfg.MinIOAccessKey,
-		cfg.MinIOSecretKey,
-		cfg.MinIOBucket,
-		cfg.MinIOUseSSL,
-	)
-	if err != nil {
-		log.Fatalf("Failed to initialize storage: %v", err)
+	// Initialize storage according to the configured backend.
+	var store storage.StorageService
+	switch cfg.StorageBackend {
+	case "minio":
+		minioStorage, err := storage.NewMinIOStorage(
+			cfg.MinIOEndpoint,
+			cfg.MinIOAccessKey,
+			cfg.MinIOSecretKey,
+			cfg.MinIOBucket,
+			cfg.MinIOUseSSL,
+		)
+		if err != nil {
+			log.Fatalf("Failed to initialize storage: %v", err)
+		}
+		store = minioStorage
+	case "filesystem":
+		fsStore, err := storage.NewFileSystemStorage(cfg.StorageRoot, cfg.StorageUploadDir)
+		if err != nil {
+			log.Fatalf("Failed to initialize filesystem storage: %v", err)
+		}
+		store = fsStore
+	default:
+		log.Fatalf("unknown STORAGE_BACKEND %q (want filesystem or minio)", cfg.StorageBackend)
 	}
 
 	// Run migrations in explicit version order
@@ -81,22 +94,24 @@ func main() {
 	}
 
 	// Initialize handlers
-	authHandler := handlers.NewAuthHandler(conn, cfg, minioStorage)
-	uploadHandler := handlers.NewUploadHandler(conn, cfg, minioStorage)
-	libraryHandler := handlers.NewLibraryHandler(conn, cfg, minioStorage)
-	playlistHandler := handlers.NewPlaylistHandler(conn, cfg, minioStorage)
-	songHandler := handlers.NewSongHandler(conn, cfg, minioStorage)
-	streamHandler := handlers.NewStreamHandler(conn, cfg, minioStorage)
-	tidalHandler := handlers.NewTidalHandler(conn, cfg, minioStorage)
-	exportHandler := handlers.NewExportHandler(conn, cfg, minioStorage, cfg.ExportConcurrency)
-	backfillHandler := handlers.NewBackfillHandler(conn, cfg, minioStorage)
+	authHandler := handlers.NewAuthHandler(conn, cfg, store)
+	uploadHandler := handlers.NewUploadHandler(conn, cfg, store)
+	libraryHandler := handlers.NewLibraryHandler(conn, cfg, store)
+	playlistHandler := handlers.NewPlaylistHandler(conn, cfg, store)
+	songHandler := handlers.NewSongHandler(conn, cfg, store)
+	streamHandler := handlers.NewStreamHandler(conn, cfg, store)
+	tidalHandler := handlers.NewTidalHandler(conn, cfg, store)
+	exportHandler := handlers.NewExportHandler(conn, cfg, store, cfg.ExportConcurrency)
+	backfillHandler := handlers.NewBackfillHandler(conn, cfg, store)
+	importFolderHandler := handlers.NewImportFolderHandler(conn, cfg, store, nil)
+	artworkHandler := handlers.NewArtworkHandler(conn, store)
 	genreHandler := handlers.NewGenreHandler(conn)
 
 	// Initialize the Subsonic handler
-	subsonicHandler := subsonic.NewHandler(conn, cfg, minioStorage)
+	subsonicHandler := subsonic.NewHandler(conn, cfg, store)
 
 	// Initialize the router
-	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, tidalHandler, exportHandler, backfillHandler, genreHandler, cfg.CORSAllowedOrigins)
+	r := router.New(authHandler, uploadHandler, libraryHandler, playlistHandler, songHandler, streamHandler, subsonicHandler, tidalHandler, exportHandler, backfillHandler, genreHandler, importFolderHandler, artworkHandler, cfg.CORSAllowedOrigins)
 
 	// Start server with explicit timeouts to mitigate Slowloris and
 	// connection-exhaustion attacks.
@@ -126,6 +141,7 @@ func main() {
 	case <-ctx.Done():
 		log.Printf("Shutdown signal received; stopping server and cancelling backfill")
 		handlers.CancelBackfill()
+		handlers.CancelImportJobs()
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancelShutdown()
 		if err := srv.Shutdown(shutdownCtx); err != nil {

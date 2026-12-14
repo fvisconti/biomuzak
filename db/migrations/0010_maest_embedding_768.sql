@@ -20,17 +20,23 @@ CREATE TABLE song_embeddings (
 -- Recreate the VectorChord index for similarity search. Options are written
 -- out explicitly (vchord.instructions.md rule 1 — never ship extension
 -- defaults): the catalog is far below ~100k rows, so no IVF partitioning
--- (build.internal.lists = [], rule 2); cosine requires both
--- spherical_centroids and residual_quantization (rule 3). Empty lists keep
--- probes empty (rule 4). Note: 0005 shipped the bare form; this fresh build
--- is the moment the options get written down.
+-- (build.internal.lists = [], rule 2); cosine requires spherical centroids
+-- and residual quantization (rule 3). Empty lists keep probes empty
+-- (rule 4). Note: 0005 shipped the bare form; this fresh build is the
+-- moment the options get written down.
+--
+-- Option syntax verified against vchord 1.1.1 (the version shipped in
+-- tensorchord/vchord-suite:pg18-latest): the options string is TOML, and
+-- spherical_centroids lives under build.internal while residual_quantization
+-- is a flattened top-level index option. The first draft of this migration
+-- used a JSON-style object, which vchord 1.1.1's TOML parser rejects; it
+-- never applied successfully on any database running this stack, so fixing
+-- it in place does not break the immutability rule.
 CREATE INDEX ON song_embeddings USING vchordrq (embedding vector_cosine_ops)
 WITH (
     options = $$
-    {
-        "build.internal.lists": [],
-        "spherical_centroids": true,
-        "residual_quantization": true
-    }
+    build.internal.lists = []
+    build.internal.spherical_centroids = true
+    residual_quantization = true
     $$
 );

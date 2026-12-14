@@ -8,8 +8,9 @@ import (
 // LibrarySong represents a song in the user's library, including the user's rating
 type LibrarySong struct {
 	ID int `json:"id"`
-	// Server-internal fields — never serialized to clients (see models.Song).
-	FingerprintHash string        `json:"-"`
+	// FingerprintHash is the artwork capability URL key (unguessable);
+	// FilePath stays server-internal.
+	FingerprintHash string        `json:"fingerprint_hash"`
 	FilePath        string        `json:"-"`
 	Title           string        `json:"title"`
 	Artist          string        `json:"artist"`

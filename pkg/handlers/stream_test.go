@@ -45,6 +45,9 @@ func (f *fakeStreamStorage) DeleteObject(ctx context.Context, objectName string)
 func (f *fakeStreamStorage) TagObject(ctx context.Context, objectName string, tags map[string]string) error {
 	return nil
 }
+func (f *fakeStreamStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (f *fakeStreamStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return nil, nil
 }
@@ -90,8 +93,7 @@ func TestStreamSongHandler_GlobalCatalog(t *testing.T) {
 }
 
 // TestDownloadSongHandler_GlobalCatalog asserts that downloading a song is NOT
-// scoped to the requesting user's library. The query must be the unscoped
-// "SELECT id, title, artist, album, file_path FROM songs WHERE id = $1".
+// scoped to the requesting user's library: GetSongByID selects by id alone.
 func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -99,10 +101,10 @@ func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT id, title, artist, album, file_path FROM songs WHERE id = \$1`).
+	mock.ExpectQuery(`FROM songs s\s+LEFT JOIN genres g ON s.genre_id = g.id\s+WHERE s.id = \$1`).
 		WithArgs(7).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "artist", "album", "file_path"}).
-			AddRow(7, "Title", "Artist", "Album", "abc123.mp3"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified"}).
+			AddRow(7, "fp", "abc123.mp3", "Title", "Artist", "Album", 0, 0, "", 0, 0, 0, time.Now()))
 
 	cfg := &config.Config{JWTSecret: "default-secret"}
 	h := handlers.NewStreamHandler(db, cfg, &fakeStreamStorage{data: []byte("ID3fakeaudio")})

@@ -23,6 +23,10 @@ import (
 // backfill leaks one entry for the process lifetime).
 const backfillRetentionTTL = 1 * time.Hour
 
+// backfillWorkers is how many embeddings are generated concurrently; it
+// matches the audio-processor's uvicorn worker count.
+const backfillWorkers = 4
+
 // BackfillJob tracks an in-flight embedding backfill.
 type BackfillJob struct {
 	ID     string `json:"id"`
@@ -157,6 +161,9 @@ type BackfillHandler struct {
 	DB      *sql.DB
 	Cfg     *config.Config
 	Storage storage.StorageService
+
+	// ProcessorFactory builds the metadata processor; overridable in tests.
+	ProcessorFactory func() (metadata.ProcessorAPI, error)
 }
 
 // NewBackfillHandler builds a BackfillHandler.
@@ -183,7 +190,13 @@ func (h *BackfillHandler) StartBackfillHandler(w http.ResponseWriter, r *http.Re
 	// Build the processor before reserving a job slot: NewProcessor can fail
 	// and must never reach log.Fatalf from a request path (directive: check
 	// every error, return a sanitized message).
-	processor, err := metadata.NewProcessor(h.DB, h.Cfg, h.Storage)
+	newProc := h.ProcessorFactory
+	if newProc == nil {
+		newProc = func() (metadata.ProcessorAPI, error) {
+			return metadata.NewProcessor(h.DB, h.Cfg, h.Storage)
+		}
+	}
+	processor, err := newProc()
 	if err != nil {
 		log.Printf("backfill: failed to create metadata processor: %v", err)
 		http.Error(w, "Failed to start backfill", http.StatusInternalServerError)
@@ -209,16 +222,33 @@ func (h *BackfillHandler) StartBackfillHandler(w http.ResponseWriter, r *http.Re
 	// Detached context so the job outlives the HTTP request.
 	go func() {
 		defer cancel()
+		// Parallel workers: MAEST inference dominates the runtime and a
+		// single goroutine leaves the host's cores idle. The audio-processor
+		// serves one worker process per concurrent request.
+		idCh := make(chan int, len(ids))
 		for _, id := range ids {
-			if ctx.Err() != nil {
-				break
-			}
-			if err := processor.GenerateEmbeddingForSong(ctx, id); err != nil {
-				job.incFailed()
-				continue
-			}
-			job.incDone()
+			idCh <- id
 		}
+		close(idCh)
+		var wg sync.WaitGroup
+		for w := 0; w < backfillWorkers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for id := range idCh {
+					if ctx.Err() != nil {
+						continue
+					}
+					if err := processor.GenerateEmbeddingForSong(ctx, id); err != nil {
+						log.Printf("backfill: embedding song %d failed: %v", id, err)
+						job.incFailed()
+						continue
+					}
+					job.incDone()
+				}
+			}()
+		}
+		wg.Wait()
 		if ctx.Err() != nil {
 			job.finish("cancelled")
 			return

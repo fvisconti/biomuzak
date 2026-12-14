@@ -239,8 +239,15 @@ func GetSongFilePath(ctx context.Context, db *sql.DB, songID int) (string, error
 // GetSongByID retrieves song details by its ID
 func GetSongByID(db *sql.DB, songID int) (*models.Song, error) {
 	var song models.Song
-	query := `SELECT id, title, artist, album, file_path FROM songs WHERE id = $1`
-	err := db.QueryRow(query, songID).Scan(&song.ID, &song.Title, &song.Artist, &song.Album, &song.FilePath)
+	query := `SELECT
+			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
+			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified
+		FROM songs s
+		LEFT JOIN genres g ON s.genre_id = g.id
+		WHERE s.id = $1`
+	err := db.QueryRow(query, songID).Scan(
+		&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
+		&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified)
 	if err != nil {
 		return nil, err
 	}

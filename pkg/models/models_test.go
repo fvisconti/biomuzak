@@ -18,7 +18,8 @@ import (
 // fields (id, title) still do.
 //
 // Edge cases: LibrarySong carries the same sensitive fields and must hide
-// them identically.
+// them identically. fingerprint_hash is deliberately public: it keys the
+// artwork capability URL (GET /api/artwork/{hash}); file_path stays hidden.
 func TestSongHidesInternalFields(t *testing.T) {
 	s := Song{ID: 1, Title: "T", Artist: "A", FilePath: "/data/x.flac", FingerprintHash: "deadbeef"}
 	b, err := json.Marshal(s)
@@ -26,10 +27,13 @@ func TestSongHidesInternalFields(t *testing.T) {
 		t.Fatalf("marshal Song: %v", err)
 	}
 	out := string(b)
-	for _, leak := range []string{"file_path", "/data/x.flac", "fingerprint_hash", "deadbeef"} {
+	for _, leak := range []string{"file_path", "/data/x.flac"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("Song JSON leaks %q: %s", leak, out)
 		}
+	}
+	if !strings.Contains(out, `"fingerprint_hash"`) {
+		t.Errorf("Song JSON must expose the artwork capability key: %s", out)
 	}
 	if !strings.Contains(out, `"title"`) {
 		t.Errorf("Song JSON must keep public fields: %s", out)
@@ -41,10 +45,13 @@ func TestSongHidesInternalFields(t *testing.T) {
 		t.Fatalf("marshal LibrarySong: %v", err)
 	}
 	out2 := string(b2)
-	for _, leak := range []string{"file_path", "/data/y.flac", "fingerprint_hash", "cafe"} {
+	for _, leak := range []string{"file_path", "/data/y.flac"} {
 		if strings.Contains(out2, leak) {
 			t.Errorf("LibrarySong JSON leaks %q: %s", leak, out2)
 		}
+	}
+	if !strings.Contains(out2, `"fingerprint_hash"`) {
+		t.Errorf("LibrarySong JSON must expose the artwork capability key: %s", out2)
 	}
 	if !strings.Contains(out2, `"title"`) {
 		t.Errorf("LibrarySong JSON must keep public fields: %s", out2)

@@ -2,8 +2,8 @@ package db
 
 import (
 	"context"
-	"time"
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +23,7 @@ func TestGetSongFull(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT s\.id, s\.title, s\.artist, s\.album, s\.year,`+`.*WHERE s\.id = \$1`).
+	mock.ExpectQuery(`SELECT s\.id, s\.title, s\.artist, s\.album, s\.year,` + `.*WHERE s\.id = \$1`).
 		WithArgs(5).
 		WillReturnRows(fullSongRows(5))
 
