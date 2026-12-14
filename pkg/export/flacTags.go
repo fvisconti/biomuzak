@@ -11,8 +11,8 @@ import (
 // FLAC structure:
 //   - 4 bytes: "fLaC" magic
 //   - Metadata blocks: [1 byte header][3 bytes length][data]
-//     - header bit 7: last metadata block flag
-//     - header bits 0-6: block type (0=STREAMINFO, 4=VORBIS_COMMENT)
+//   - header bit 7: last metadata block flag
+//   - header bits 0-6: block type (0=STREAMINFO, 4=VORBIS_COMMENT)
 //   - Audio frames
 //
 // We insert a VORBIS_COMMENT block (type 4) after the first metadata block
@@ -46,7 +46,7 @@ func embedFLACTags(path string, title, artist, album string, year int, genre str
 			return fmt.Errorf("malformed FLAC metadata (block overruns file)")
 		}
 		blocks = append(blocks, blockRange{start: offset, end: blockEnd})
-		data[offset] &= 0x7F // clear last flag
+		data[offset] &= 0x7F  // clear last flag
 		if header&0x80 != 0 { // was the last block
 			break
 		}

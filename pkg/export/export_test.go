@@ -39,6 +39,9 @@ func (m *mockStorage) DeleteObject(ctx context.Context, objectName string) error
 func (m *mockStorage) TagObject(ctx context.Context, objectName string, tags map[string]string) error {
 	return nil
 }
+func (m *mockStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (m *mockStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return nil, nil
 }
