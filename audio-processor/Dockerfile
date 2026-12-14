@@ -1,10 +1,15 @@
+# Build stage
 FROM python:3.11-slim
 
-ENV POETRY_VERSION=2.0.1 \
-	POETRY_VIRTUALENVS_CREATE=false \
+ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
+	UV_LINK_MODE=copy \
+	UV_PYTHON_DOWNLOADS=never \
 	PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
+
+# uv (pinned to the version that manages uv.lock)
+COPY --from=ghcr.io/astral-sh/uv:0.8.18 /uv /usr/local/bin/uv
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		build-essential \
@@ -25,16 +30,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		libeigen3-dev \
 	&& rm -rf /var/lib/apt/lists/*
 
-# Install Poetry
-RUN pip install "poetry==${POETRY_VERSION}"
-
 # Copy dependency definitions first for better Docker caching
-COPY pyproject.toml ./
-# If you later add a poetry.lock it will be used for deterministic builds
-# COPY poetry.lock ./
+COPY pyproject.toml uv.lock ./
 
-# Install dependencies (no project code yet)
-RUN poetry install --no-interaction --no-ansi --only main --no-root
+# Install dependencies (no project code yet). --frozen installs exactly what
+# uv.lock pins, so image builds are reproducible.
+RUN uv sync --frozen --no-install-project --no-dev
 
 # Pre-download the MAEST model (discogs-maest-10s-pw-2, v2) at build time so
 # the service needs no network access at runtime and every image is
@@ -51,6 +52,11 @@ ENV MAEST_MODEL_PATH=/models/discogs-maest-10s-pw-2.pb
 # Copy the rest of the source code
 COPY . .
 
+# Install the project itself (the audio_processor package) into the venv
+RUN uv sync --frozen --no-dev
+
+ENV PATH="/app/.venv/bin:$PATH"
+
 EXPOSE 8000
 
-CMD ["poetry", "run", "uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
