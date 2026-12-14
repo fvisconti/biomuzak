@@ -159,11 +159,21 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 // PublicConfigResponse exposes non-sensitive configuration to the frontend
 type PublicConfigResponse struct {
 	AllowRegistration bool `json:"allow_registration"`
+	// TidalConfigured tells the UI whether pairing can work at all, so the
+	// button can be disabled before the backend answers 503.
+	TidalConfigured bool   `json:"tidal_configured"`
+	TidalAuthFlow   string `json:"tidal_auth_flow"`
+	TidalPairingOn  bool   `json:"tidal_pairing_enabled"`
 }
 
 // PublicConfig returns public configuration flags (no auth required)
 func (h *AuthHandler) PublicConfig(w http.ResponseWriter, r *http.Request) {
-	SendData(w, PublicConfigResponse{AllowRegistration: h.Cfg.AllowRegistration})
+	SendData(w, PublicConfigResponse{
+		AllowRegistration: h.Cfg.AllowRegistration,
+		TidalConfigured:   h.Cfg.TidalClientID != "" && h.Cfg.TidalClientSecret != "",
+		TidalAuthFlow:     h.Cfg.TidalAuthFlow,
+		TidalPairingOn:    h.Cfg.TidalPairingEnabled,
+	})
 }
 
 // AdminCreateUserRequest represents the request body for admin-created users

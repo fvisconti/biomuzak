@@ -2,13 +2,16 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,16 +32,27 @@ type TidalHandler struct {
 	Client   *tidal.Client
 	Importer *tidal.Importer
 
-	// pendingPairs holds in-flight device authorizations.
-	pendingMu    sync.Mutex
-	pendingPairs map[string]*pendingPair
+	// pendingPKCE holds in-flight authorization-code logins, keyed by state.
+	pendingMu   sync.Mutex
+	pendingPKCE map[string]*pendingPKCE
+
+	// pendingDevice holds in-flight device authorizations, keyed by pair id.
+	devicePairMu  sync.Mutex
+	pendingDevice map[string]*devicePair
+
+	// seams for tests: replace the network boundaries of the device flow
+	initiateDeviceAuth func(ctx context.Context, clientID, clientSecret string) (*tidal.DeviceAuthRequest, error)
+	waitForDeviceAuth  func(ctx context.Context, clientID, clientSecret string, req *tidal.DeviceAuthRequest) (*tidal.TokenResponse, error)
 }
 
-type pendingPair struct {
-	deviceCode string
-	userID     int
-	expiresAt  time.Time
+type pendingPKCE struct {
+	verifier  string
+	userID    int
+	expiresAt time.Time
 }
+
+// pkceTTL bounds how long a login may sit unapproved.
+const pkceTTL = 10 * time.Minute
 
 // NewTidalHandler builds a TidalHandler.
 func NewTidalHandler(db *sql.DB, cfg *config.Config, s storage.StorageService) *TidalHandler {
@@ -46,13 +60,14 @@ func NewTidalHandler(db *sql.DB, cfg *config.Config, s storage.StorageService) *
 	client := tidal.NewClient(auth)
 	importer := tidal.NewImporter(client, db, s, cfg.TidalClientID, cfg.TidalClientSecret)
 	return &TidalHandler{
-		DB:           db,
-		Cfg:          cfg,
-		Storage:      s,
-		Auth:         auth,
-		Client:       client,
-		Importer:     importer,
-		pendingPairs: make(map[string]*pendingPair),
+		DB:            db,
+		Cfg:           cfg,
+		Storage:       s,
+		Auth:          auth,
+		Client:        client,
+		Importer:      importer,
+		pendingPKCE:   make(map[string]*pendingPKCE),
+		pendingDevice: make(map[string]*devicePair),
 	}
 }
 
@@ -65,117 +80,106 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 // ---- Pairing ----
 
 // PairStartHandler initiates the device authorization flow.
-func (h *TidalHandler) PairStartHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
+// pairingDisabled responds 503 when the operator gate is off.
+func (h *TidalHandler) pairingDisabled(w http.ResponseWriter) bool {
+	if h.Cfg.TidalPairingEnabled {
+		return false
 	}
-	if h.Cfg.TidalClientID == "" || h.Cfg.TidalClientSecret == "" {
-		http.Error(w, "Tidal is not configured on the server", http.StatusServiceUnavailable)
-		return
-	}
-
-	dar, err := h.Auth.StartDeviceAuth(r.Context())
-	if err != nil {
-		http.Error(w, "Failed to start Tidal pairing", http.StatusBadGateway)
-		return
-	}
-
-	pairID := fmt.Sprintf("pair-%d-%d", time.Now().UnixNano(), userID)
-	h.pendingMu.Lock()
-	h.pendingPairs[pairID] = &pendingPair{
-		deviceCode: dar.DeviceCode,
-		userID:     userID,
-		expiresAt:  time.Now().Add(time.Duration(dar.ExpiresIn) * time.Second),
-	}
-	h.pendingMu.Unlock()
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"pairId":                  pairID,
-		"userCode":                dar.UserCode,
-		"verificationUri":         dar.VerificationURI,
-		"verificationUriComplete": dar.VerificationURIComplete,
-		"expiresIn":               dar.ExpiresIn,
-		"interval":                dar.Interval,
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+		"error": "Tidal pairing is disabled on this server",
 	})
+	return true
 }
 
-// PairStatusHandler polls the device authorization status.
-func (h *TidalHandler) PairStatusHandler(w http.ResponseWriter, r *http.Request) {
+func (h *TidalHandler) TidalLoginHandler(w http.ResponseWriter, r *http.Request) {
+	if h.pairingDisabled(w) {
+		return
+	}
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 		return
 	}
-	pairID := r.URL.Query().Get("pairId")
+	verifier, challenge, err := tidal.GeneratePKCE()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "PKCE generation failed"})
+		return
+	}
+	stateBuf := make([]byte, 16)
+	if _, err := rand.Read(stateBuf); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "state generation failed"})
+		return
+	}
+	state := hex.EncodeToString(stateBuf)
 
 	h.pendingMu.Lock()
-	pair, exists := h.pendingPairs[pairID]
+	h.prunePKCELocked()
+	h.pendingPKCE[state] = &pendingPKCE{verifier: verifier, userID: userID, expiresAt: time.Now().Add(pkceTTL)}
 	h.pendingMu.Unlock()
 
-	if !exists {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "expired"})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "tidal_pkce",
+		Value:    state,
+		Path:     "/api/tidal",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(pkceTTL.Seconds()),
+	})
+
+	var scopes []string
+	for _, sc := range strings.Fields(h.Cfg.TidalScopes) {
+		scopes = append(scopes, sc)
+	}
+	url := h.Auth.BuildAuthorizeURL(h.Cfg.TidalRedirectURI, scopes, challenge, state)
+	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+// TidalCallbackHandler receives Tidal's redirect after the user approves the
+// login. It is unauthenticated by design (the browser arrives from Tidal);
+// the planted cookie plus the one-time state map identify the session.
+func (h *TidalHandler) TidalCallbackHandler(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie("tidal_pkce")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Missing PKCE cookie"})
 		return
 	}
-	if pair.userID != userID {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
+	h.pendingMu.Lock()
+	entry, ok := h.pendingPKCE[cookie.Value]
+	if ok {
+		delete(h.pendingPKCE, cookie.Value)
 	}
-	if time.Now().After(pair.expiresAt) {
-		h.removePair(pairID)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "expired"})
+	h.pendingMu.Unlock()
+	if !ok || time.Now().After(entry.expiresAt) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Unknown or expired login state"})
 		return
 	}
 
-	tr, err := h.Auth.PollDeviceAuth(r.Context(), pair.deviceCode)
-	switch {
-	case errors.Is(err, tidal.ErrAuthorizationPending):
-		writeJSON(w, http.StatusOK, map[string]string{"status": "pending"})
-		return
-	case errors.Is(err, tidal.ErrSlowDown):
-		writeJSON(w, http.StatusOK, map[string]string{"status": "pending"})
-		return
-	case errors.Is(err, tidal.ErrAuthorizationExpired):
-		h.removePair(pairID)
-		writeJSON(w, http.StatusOK, map[string]string{"status": "expired"})
-		return
-	case err != nil:
-		http.Error(w, "Failed to poll Tidal pairing", http.StatusBadGateway)
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		http.Redirect(w, r, "/tidal?error=denied", http.StatusFound)
 		return
 	}
 
-	// Success: persist credentials.
+	tr, err := h.Auth.ExchangeAuthCode(r.Context(), code, entry.verifier, h.Cfg.TidalRedirectURI)
+	if err != nil {
+		http.Redirect(w, r, "/tidal?error=exchange", http.StatusFound)
+		return
+	}
+
 	creds := &tidal.Credentials{
-		UserID:               userID,
-		TidalUserID:          tr.User.UserID,
-		TidalUsername:        tr.User.Username,
+		UserID:               entry.userID,
 		AccessToken:          tr.AccessToken,
 		RefreshToken:         tr.RefreshToken,
 		AccessTokenExpiresAt: time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second),
-		Config:               tidal.DefaultConfig(),
 	}
 	if err := tidal.UpsertCredentials(r.Context(), h.DB, creds); err != nil {
-		http.Error(w, "Failed to save Tidal connection", http.StatusInternalServerError)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to store credentials"})
 		return
 	}
-	h.removePair(pairID)
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"status":        "authorized",
-		"tidalUsername": tr.User.Username,
-	})
+	http.Redirect(w, r, "/tidal?connected=1", http.StatusFound)
 }
 
-func (h *TidalHandler) removePair(pairID string) {
-	h.pendingMu.Lock()
-	defer h.pendingMu.Unlock()
-	delete(h.pendingPairs, pairID)
-}
-
-// ---- Status / settings / disconnect ----
-
-// StatusHandler returns the user's Tidal connection status + config.
 func (h *TidalHandler) StatusHandler(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -594,4 +598,14 @@ func (h *TidalHandler) ImportStatusHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, job.Snapshot())
+}
+
+// prunePKCELocked drops expired login states; caller holds pendingMu.
+func (h *TidalHandler) prunePKCELocked() {
+	now := time.Now()
+	for k, v := range h.pendingPKCE {
+		if now.After(v.expiresAt) {
+			delete(h.pendingPKCE, k)
+		}
+	}
 }

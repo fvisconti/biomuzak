@@ -1,8 +1,10 @@
 import apiClient from './client';
 
-// Tidal pairing
-export const pairStart = () => apiClient.post('/tidal/pair/start');
-export const pairStatus = (pairId) =>
+// Tidal pairing: authorization code + PKCE redirect flow
+export const tidalLogin = () => apiClient.post('/tidal/login');
+// …or the device flow (TIDAL_AUTH_FLOW=device)
+export const pairStartDevice = () => apiClient.post('/tidal/pair/start');
+export const pairStatusDevice = (pairId) =>
     apiClient.get('/tidal/pair/status', { params: { pairId } });
 
 // Connection status + config
