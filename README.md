@@ -494,8 +494,9 @@ Configuration is managed through environment variables. See `.env.example` for a
 - `DATABASE_URL`: PostgreSQL connection string
 - `JWT_SECRET`: Secret key for JWT token signing (use a strong random string in production)
 - `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`: MinIO credentials. No defaults — the
-  server refuses to start without them (docker compose maps them from
-  `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`)
+  server refuses to start without them when `STORAGE_BACKEND=minio` (the
+  default); deployments on `STORAGE_BACKEND=filesystem` may omit them (docker
+  compose maps them from `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`)
 - `PORT`: Port for the backend server (default: 8080)
 
 ### Optional Variables
