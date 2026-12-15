@@ -48,14 +48,40 @@ func (h *LibraryHandler) GetLibraryHandler(w http.ResponseWriter, r *http.Reques
 	}
 	sortBy := queryParams.Get("sort_by")
 
-	songs, err := db.GetSongsByUserID(h.DB, userID, filters, sortBy)
+	// Server-side pagination: page/per_page default to the first 100 rows.
+	// per_page is clamped so the endpoint cannot be turned into a full dump.
+	perPage := 100
+	if v := queryParams.Get("per_page"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			perPage = n
+		}
+	}
+	if perPage > 500 {
+		perPage = 500
+	}
+	page := 1
+	if v := queryParams.Get("page"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			page = n
+		}
+	}
+	offset := (page - 1) * perPage
+
+	songs, total, err := db.GetSongsByUserIDPaged(h.DB, userID, filters, sortBy, perPage, offset)
 	if err != nil {
 		http.Error(w, "Failed to get songs from database", http.StatusInternalServerError)
 		return
 	}
 
+	totalPages := (total + perPage - 1) / perPage
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(songs)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"songs":       songs,
+		"total":       total,
+		"page":        page,
+		"per_page":    perPage,
+		"total_pages": totalPages,
+	})
 }
 
 // RateSongRequest represents the request body for rating a song

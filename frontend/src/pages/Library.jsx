@@ -148,7 +148,9 @@ const Library = () => {
     const [selectedSong, setSelectedSong] = useState(null);
     const [newPlaylistName, setNewPlaylistName] = useState('');
     const [selectedIds, setSelectedIds] = useState({});
-    const [page, setPage] = useState(0);
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
+    const [totalPages, setTotalPages] = useState(1);
     const [exportJob, setExportJob] = useState(null);
     const exportPollRef = React.useRef(null);
     const { token } = useAuth();
@@ -168,12 +170,17 @@ const Library = () => {
         });
     }, []);
 
+    // Select-all applies to the current page; selections persist across
+    // pages because selectedIds is keyed by song id.
     const allSelected = songs.length > 0 && songs.every((s) => selectedIds[s.id]);
     const toggleSelectAll = React.useCallback(() => {
         setSelectedIds((prev) => {
-            if (Object.keys(prev).length === songs.length) return {};
-            const next = {};
-            songs.forEach((s) => { next[s.id] = true; });
+            const next = { ...prev };
+            const allOnPage = songs.length > 0 && songs.every((s) => next[s.id]);
+            songs.forEach((s) => {
+                if (allOnPage) delete next[s.id];
+                else next[s.id] = true;
+            });
             return next;
         });
     }, [songs]);
@@ -236,6 +243,8 @@ const Library = () => {
         try {
             const url = new URL('/api/library', window.location.origin);
             url.searchParams.append('sort_by', sortBy);
+            url.searchParams.append('page', String(page));
+            url.searchParams.append('per_page', String(PAGE_SIZE));
             if (searchQuery) {
                 url.searchParams.append('q', searchQuery);
             }
@@ -246,7 +255,9 @@ const Library = () => {
             });
             if (res.ok) {
                 const data = await res.json();
-                setSongs(data || []);
+                setSongs(data.songs || []);
+                setTotal(data.total || 0);
+                setTotalPages(data.total_pages || 1);
             }
         } catch (error) {
             if (error.name !== 'AbortError') {
@@ -257,7 +268,7 @@ const Library = () => {
                 setLoading(false);
             }
         }
-    }, [token, sortBy, searchQuery]);
+    }, [token, sortBy, searchQuery, page]);
 
     // Playlist fetching is now handled by PlaylistContext
 
@@ -270,12 +281,8 @@ const Library = () => {
 
     // A new search or sort starts from the first page.
     useEffect(() => {
-        setPage(0);
+        setPage(1);
     }, [searchQuery, sortBy]);
-
-    const pageCount = Math.max(1, Math.ceil(songs.length / PAGE_SIZE));
-    const safePage = Math.min(page, pageCount - 1);
-    const pageSongs = songs.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
     const handleDeleteSong = React.useCallback(async (songId) => {
         if (!confirm('Remove this song from your library?')) return;
@@ -434,7 +441,7 @@ const Library = () => {
                                 </Tr>
                             </Thead>
                             <Tbody>
-                                {pageSongs.map((song) => (
+                                {songs.map((song) => (
                                     <DraggableSongRow
                                         key={song.id}
                                         song={song}
@@ -455,19 +462,19 @@ const Library = () => {
                             <Button
                                 size="sm"
                                 variant="outline"
-                                isDisabled={safePage === 0}
-                                onClick={() => setPage(safePage - 1)}
+                                isDisabled={page <= 1}
+                                onClick={() => setPage(page - 1)}
                             >
                                 Previous
                             </Button>
                             <Text fontSize="sm" color="gray.400">
-                                Page {safePage + 1} of {pageCount} · showing {pageSongs.length} of {songs.length}
+                                Page {page} of {totalPages} · showing {songs.length} of {total}
                             </Text>
                             <Button
                                 size="sm"
                                 variant="outline"
-                                isDisabled={safePage >= pageCount - 1}
-                                onClick={() => setPage(safePage + 1)}
+                                isDisabled={page >= totalPages}
+                                onClick={() => setPage(page + 1)}
                             >
                                 Next
                             </Button>

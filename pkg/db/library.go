@@ -33,21 +33,9 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 	argID := 2
 
 	// Add filters to the query
-	for key, value := range filters {
-		if value != "" {
-			if key == "q" {
-				query += fmt.Sprintf(" AND (s.title ILIKE $%d OR s.artist ILIKE $%d OR s.album ILIKE $%d)", argID, argID, argID)
-				value = "%" + value + "%"
-			} else if key == "year" {
-				query += fmt.Sprintf(" AND s.%s = $%d", key, argID)
-			} else {
-				query += fmt.Sprintf(" AND s.%s ILIKE $%d", key, argID)
-				value = "%" + value + "%"
-			}
-			args = append(args, value)
-			argID++
-		}
-	}
+	var clause string
+	clause, args, _ = libraryWhereClause(filters, args, argID)
+	query += clause
 
 	// Add sorting to the query
 	if sortBy != "" {
@@ -81,6 +69,84 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 	}
 
 	return songs, nil
+}
+
+// libraryWhereClause builds the parameterized filter clause shared by the
+// library list and count queries. Filter keys come from a fixed set in the
+// handler, never from raw user input.
+func libraryWhereClause(filters map[string]string, args []interface{}, argID int) (string, []interface{}, int) {
+	var clause string
+	for key, value := range filters {
+		if value == "" {
+			continue
+		}
+		switch key {
+		case "q":
+			clause += fmt.Sprintf(" AND (s.title ILIKE $%d OR s.artist ILIKE $%d OR s.album ILIKE $%d)", argID, argID, argID)
+			value = "%" + value + "%"
+		case "year":
+			clause += fmt.Sprintf(" AND s.%s = $%d", key, argID)
+		default:
+			clause += fmt.Sprintf(" AND s.%s ILIKE $%d", key, argID)
+			value = "%" + value + "%"
+		}
+		args = append(args, value)
+		argID++
+	}
+	return clause, args, argID
+}
+
+// GetSongsByUserIDPaged returns one page of the library plus the total count
+// of matching rows, for web clients that paginate server-side instead of
+// loading the whole catalog.
+func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, sortBy string, limit, offset int) ([]models.LibrarySong, int, error) {
+	base := `
+		SELECT
+			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
+			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
+			us.rating
+		FROM songs s
+		LEFT JOIN genres g ON s.genre_id = g.id
+		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
+	`
+	where, args, _ := libraryWhereClause(filters, []interface{}{userID}, 2)
+
+	var total int
+	if err := db.QueryRow("SELECT COUNT(*)"+base[strings.Index(base, "FROM songs"):], args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	// Deterministic order: the whitelist keeps sort columns injection-free,
+	// and the fallback id order makes pagination stable.
+	orderBy := "s.id"
+	for _, allowed := range []string{"title", "artist", "album", "year", "duration", "rating", "last_modified"} {
+		if sortBy == allowed {
+			orderBy = "s." + allowed
+			break
+		}
+	}
+	query := base + where + " ORDER BY " + orderBy + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
+
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var songs []models.LibrarySong
+	for rows.Next() {
+		var song models.LibrarySong
+		if err := rows.Scan(
+			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
+			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
+			&song.Rating,
+		); err != nil {
+			return nil, 0, err
+		}
+		songs = append(songs, song)
+	}
+	return songs, total, rows.Err()
 }
 
 // RateSong inserts or updates a user's rating for a song

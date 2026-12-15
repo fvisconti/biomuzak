@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are rejected now.
 
 ### Changed
+- **Server-side library pagination**: `GET /api/library` accepts `page` and
+  `per_page` (default 100, capped at 500) and returns `{songs, total, page,
+  per_page, total_pages}`; the web library pages through the server instead of
+  loading the whole catalog. Select-all applies to the current page and
+  selections persist across pages by song id. The Subsonic API is untouched —
+  it keeps its own size/offset contract for clients like Linthra.
 - **Performance pass**: playback now streams straight from the server (Range
   requests, playback starts on first buffered chunks instead of after a full
   file download, server-side seeking) and media responses clear the server-wide

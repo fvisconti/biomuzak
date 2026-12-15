@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetLibraryHandler(t *testing.T) {
@@ -34,8 +36,11 @@ func TestGetLibraryHandler(t *testing.T) {
 	rows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
 		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5)
 
-	mock.ExpectQuery("^SELECT (.+) FROM songs s").
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").
 		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("^SELECT (.+) FROM songs s").
+		WithArgs(1, 100, 0).
 		WillReturnRows(rows)
 
 	// Create a new router
@@ -174,5 +179,78 @@ func TestUpdateSongGenreHandler_RetagsObject(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rr.Code)
 	// The pre-existing artist tag is preserved; genre is replaced.
 	assert.Equal(t, map[string]string{"artist": "X", "genre": "Funky"}, st.tagged["hash5.flac"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetLibraryHandler_Pagination: the web client pages through the library
+// instead of pulling every row; the endpoint must honour page/per_page and
+// report the total so the UI can render controls.
+func TestGetLibraryHandler_Pagination(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("an error '%s' was not expected when opening a stub database connection", err)
+	}
+	defer db.Close()
+
+	countRows := sqlmock.NewRows([]string{"count"}).AddRow(2375)
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").
+		WithArgs(1).
+		WillReturnRows(countRows)
+
+	pageRows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5).
+		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2022, 1, "genre2", 200, 320, 12345, time.Now(), 0)
+	mock.ExpectQuery("LIMIT \\$2 OFFSET \\$3").
+		WithArgs(1, 100, 0).
+		WillReturnRows(pageRows)
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewLibraryHandler(db, cfg, nil)
+	token, _ := auth.GenerateJWT(1, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/library", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rr := httptest.NewRecorder()
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.GetLibraryHandler)).ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body map[string]interface{}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.Equal(t, float64(2375), body["total"])
+	assert.Equal(t, float64(1), body["page"])
+	assert.Equal(t, float64(100), body["per_page"])
+	assert.Equal(t, float64(24), body["total_pages"])
+	songs := body["songs"].([]interface{})
+	assert.Len(t, songs, 2)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetLibraryHandler_PerPageCap: per_page is clamped so a client cannot
+// ask for the whole catalog through the paginated endpoint.
+func TestGetLibraryHandler_PerPageCap(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("an error '%s' was not expected when opening a stub database connection", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(600))
+	mock.ExpectQuery("LIMIT \\$2 OFFSET \\$3").WithArgs(1, 500, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}))
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewLibraryHandler(db, cfg, nil)
+	token, _ := auth.GenerateJWT(1, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/library?per_page=99999&page=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rr := httptest.NewRecorder()
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.GetLibraryHandler)).ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body map[string]interface{}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.Equal(t, float64(500), body["per_page"])
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
