@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"go-postgres-example/pkg/apidocs"
 	"go-postgres-example/pkg/handlers"
 	"go-postgres-example/pkg/middleware"
 	"go-postgres-example/pkg/subsonic"
@@ -36,6 +37,8 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 	// Embedded cover art, keyed by fingerprint hash (unguessable capability;
 	// <img> tags cannot send bearer tokens).
 	r.Get("/api/artwork/{hash}", artworkHandler.ArtworkHandler)
+	r.Get("/api/openapi.yaml", apidocs.SpecHandler)
+	r.Get("/api/docs", apidocs.DocsHandler)
 
 	// Protected routes
 	// Tidal OAuth redirect target: unauthenticated (the browser arrives

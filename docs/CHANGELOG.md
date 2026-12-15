@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **API documentation**: OpenAPI 3.0 spec at `/api/openapi.yaml` (canonical
+  copy embedded at `pkg/apidocs/openapi.yaml`) plus a Swagger UI page at
+  `/api/docs`; a build-time test fails if any registered `/api` route is
+  missing from the spec or vice versa.
+
 ### Fixed
 - **Subsonic auth performance**: verified password verdicts are now cached
   (`SUBSONIC_AUTH_CACHE_TTL`, default 300 s) instead of running bcrypt at
