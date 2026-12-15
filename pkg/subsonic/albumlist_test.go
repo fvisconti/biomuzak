@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"go-postgres-example/pkg/config"
 
@@ -93,5 +94,38 @@ func TestGetArtistWithoutIDReturnsIndex(t *testing.T) {
 	resp := body["subsonic-response"].(map[string]interface{})
 	artists := resp["artists"].(map[string]interface{})["artist"].([]interface{})
 	assert.Len(t, artists, 2)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetRandomSongsCarriesCoverArtAndFormat: the shared browse query must
+// carry fingerprint_hash/file_path, else toSong omits coverArt/suffix/
+// contentType and clients get half-empty song objects on home screens and
+// album track lists (the single-song getSong path was fixed earlier via a
+// different query and masked this one).
+func TestGetRandomSongsCarriesCoverArtAndFormat(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`fingerprint_hash, s\.file_path`).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "title", "artist", "album", "year", "genre",
+			"duration", "bitrate", "file_size", "last_modified",
+			"fingerprint_hash", "file_path",
+		}).AddRow(1, "T", "A", "Al", 2020, "Rock", 100, 128, 1000,
+			time.Now(), "fphash", "songs/a.flac"))
+
+	h := NewHandler(db, &config.Config{JWTSecret: "test-secret"}, nil)
+	req := httptest.NewRequest("GET", "/getRandomSongs.view?f=json&size=5", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userIDKey, 7))
+	rr := httptest.NewRecorder()
+	h.GetRandomSongs(rr, req)
+
+	require.Equal(t, 200, rr.Code)
+	assert.Contains(t, rr.Body.String(), `"coverArt":"fphash"`)
+	assert.Contains(t, rr.Body.String(), `"suffix":"flac"`)
+	assert.Contains(t, rr.Body.String(), `"contentType":"audio/flac"`)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

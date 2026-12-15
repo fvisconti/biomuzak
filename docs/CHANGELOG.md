@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Subsonic contract**: the shared browse query (`fullSongSelect`) now carries
+  `fingerprint_hash`/`file_path`, so random songs, album track lists and artist
+  tracks include `coverArt`, `suffix` and `contentType` again — clients were
+  receiving half-empty song objects on home screens and album pages.
 - **Subsonic contract**: `getAlbumList2` now honours `size`/`offset`/`type`
   (it returned the whole 2,018-album catalog for `size=20`, a 589 KB payload
   clients like Tempo must page through); `getArtist` without an id returns the

@@ -3,6 +3,7 @@ package subsonic
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,10 +30,10 @@ func vectorText768() string {
 }
 
 func songRows(ids ...int) *sqlmock.Rows {
-	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified"})
+	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified", "fingerprint_hash", "file_path"})
 	for _, id := range ids {
 		rows.AddRow(id, "Song "+strconv.Itoa(id), "Artist X", "Album Y", 2021, "House", 210, 320, 9999,
-			time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC))
+			time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), fmt.Sprintf("fp%d", id), fmt.Sprintf("songs/a%d.flac", id))
 	}
 	return rows
 }

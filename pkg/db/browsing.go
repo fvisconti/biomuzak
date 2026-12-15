@@ -12,7 +12,8 @@ import (
 // Genre is COALESCEd so songs without a genre scan cleanly into a string.
 const fullSongSelect = `
 	SELECT s.id, s.title, s.artist, s.album, s.year,
-	       COALESCE(g.name, ''), s.duration, s.bitrate, s.file_size, s.last_modified
+	       COALESCE(g.name, ''), s.duration, s.bitrate, s.file_size, s.last_modified,
+	       s.fingerprint_hash, s.file_path
 	FROM songs s
 	LEFT JOIN genres g ON s.genre_id = g.id`
 
@@ -20,7 +21,8 @@ const fullSongSelect = `
 func scanFullSong(row interface{ Scan(...any) error }) (*models.Song, error) {
 	var song models.Song
 	err := row.Scan(&song.ID, &song.Title, &song.Artist, &song.Album, &song.Year,
-		&song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified)
+		&song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
+		&song.FingerprintHash, &song.FilePath)
 	if err != nil {
 		return nil, err
 	}
