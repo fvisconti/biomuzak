@@ -71,6 +71,10 @@ type Config struct {
 	// device flow only (e.g. a client Tidal authorizes for it).
 	TidalDeviceClientID     string
 	TidalDeviceClientSecret string
+	// SubsonicAuthCacheTTL is how long a verified Subsonic password verdict
+	// is reused without re-running bcrypt (seconds). Legacy-mode clients send
+	// the password on every request; bcrypt at cost 14 costs ~1 s per check.
+	SubsonicAuthCacheTTL int
 	// TidalPairingEnabled gates the pairing endpoints and the UI button:
 	// Tidal currently rejects both known client types upstream, so pairing
 	// ships disabled until an operator confirms it works again.

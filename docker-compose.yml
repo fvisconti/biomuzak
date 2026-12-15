@@ -93,6 +93,7 @@ services:
       - TIDAL_SCOPES=${TIDAL_SCOPES:-search.read}
       - TIDAL_AUTH_FLOW=${TIDAL_AUTH_FLOW:-redirect}
       - TIDAL_PAIRING_ENABLED=${TIDAL_PAIRING_ENABLED:-false}
+      - SUBSONIC_AUTH_CACHE_TTL=${SUBSONIC_AUTH_CACHE_TTL:-300}
       - TIDAL_DEVICE_CLIENT_ID=${TIDAL_DEVICE_CLIENT_ID:-}
       - TIDAL_DEVICE_CLIENT_SECRET=${TIDAL_DEVICE_CLIENT_SECRET:-}
       # Similar-songs / export tuning (defaults match pkg/config)

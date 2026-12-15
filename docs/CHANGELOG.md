@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Subsonic auth performance**: verified password verdicts are now cached
+  (`SUBSONIC_AUTH_CACHE_TTL`, default 300 s) instead of running bcrypt at
+  cost 14 on every request. Legacy-mode clients send the password per
+  request; each check cost ~1 s on this host and throttled syncs to ~1 req/s.
+  Measured getAlbum p50: 1.07 s → 2.3 ms under concurrency 8. The cache
+  stores only a SHA-256 of (user, password), is bounded at 1024 entries, and
+  the TTL bounds how long a changed password would still be accepted.
 - **Subsonic contract**: the shared browse query (`fullSongSelect`) now carries
   `fingerprint_hash`/`file_path`, so random songs, album track lists and artist
   tracks include `coverArt`, `suffix` and `contentType` again — clients were
