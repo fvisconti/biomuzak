@@ -15,7 +15,19 @@ import { usePlaylists } from '../context/PlaylistContext';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 
-const DraggableSongRow = ({ song, songs, token, playPlaylist, handleGenreUpdate, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, formatDuration, isSelected, onToggleSelect }) => {
+// Rows are paginated: painting 2,275 table rows costs ~1.3 s per interaction
+// in-browser; 100 rows keep DOM, commit and paint trivial at any catalog size.
+const PAGE_SIZE = 100;
+
+// Module-level pure helper: keeps the row prop identity stable across renders.
+const formatDuration = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+};
+
+// Memoized: a checkbox click re-renders only the toggled row, not all 2,275.
+const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, handleGenreUpdate, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect }) => {
     const { attributes, listeners, setNodeRef, transform } = useDraggable({
         id: `track-${song.id}`,
         data: { id: song.id, ...song },
@@ -120,7 +132,7 @@ const DraggableSongRow = ({ song, songs, token, playPlaylist, handleGenreUpdate,
             </Td>
         </Tr>
     );
-};
+});
 
 const Library = () => {
     const navigate = useNavigate();
@@ -136,6 +148,7 @@ const Library = () => {
     const [selectedSong, setSelectedSong] = useState(null);
     const [newPlaylistName, setNewPlaylistName] = useState('');
     const [selectedIds, setSelectedIds] = useState({});
+    const [page, setPage] = useState(0);
     const [exportJob, setExportJob] = useState(null);
     const exportPollRef = React.useRef(null);
     const { token } = useAuth();
@@ -146,24 +159,24 @@ const Library = () => {
         if (exportPollRef.current) clearInterval(exportPollRef.current);
     }, []);
 
-    const toggleSelect = (id) => {
+    const toggleSelect = React.useCallback((id) => {
         setSelectedIds((prev) => {
             const next = { ...prev };
             if (next[id]) delete next[id];
             else next[id] = true;
             return next;
         });
-    };
+    }, []);
 
     const allSelected = songs.length > 0 && songs.every((s) => selectedIds[s.id]);
-    const toggleSelectAll = () => {
+    const toggleSelectAll = React.useCallback(() => {
         setSelectedIds((prev) => {
             if (Object.keys(prev).length === songs.length) return {};
             const next = {};
             songs.forEach((s) => { next[s.id] = true; });
             return next;
         });
-    };
+    }, [songs]);
 
     const startExportPolling = (jobId) => {
         if (exportPollRef.current) clearInterval(exportPollRef.current);
@@ -213,7 +226,12 @@ const Library = () => {
     const modalBg = useColorModeValue('white', 'gray.800');
     const emptyBorderColor = useColorModeValue('gray.300', 'gray.700');
 
-    const fetchLibrary = async () => {
+    const fetchAbortRef = React.useRef(null);
+    const fetchLibrary = React.useCallback(async () => {
+        // Cancel an in-flight fetch so rapid sort clicks cannot race.
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
         setLoading(true);
         try {
             const url = new URL('/api/library', window.location.origin);
@@ -223,32 +241,43 @@ const Library = () => {
             }
 
             const res = await fetch(url, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: { 'Authorization': `Bearer ${token}` },
+                signal: controller.signal,
             });
             if (res.ok) {
                 const data = await res.json();
                 setSongs(data || []);
             }
         } catch (error) {
-            console.error("Failed to fetch library", error);
+            if (error.name !== 'AbortError') {
+                console.error("Failed to fetch library", error);
+            }
         } finally {
-            setLoading(false);
+            if (fetchAbortRef.current === controller) {
+                setLoading(false);
+            }
         }
-    };
+    }, [token, sortBy, searchQuery]);
 
     // Playlist fetching is now handled by PlaylistContext
 
     useEffect(() => {
         fetchLibrary();
-    }, [token, sortBy, searchQuery]);
+        return () => {
+            if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        };
+    }, [fetchLibrary]);
 
-    const formatDuration = (seconds) => {
-        const mins = Math.floor(seconds / 60);
-        const secs = seconds % 60;
-        return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
+    // A new search or sort starts from the first page.
+    useEffect(() => {
+        setPage(0);
+    }, [searchQuery, sortBy]);
 
-    const handleDeleteSong = async (songId) => {
+    const pageCount = Math.max(1, Math.ceil(songs.length / PAGE_SIZE));
+    const safePage = Math.min(page, pageCount - 1);
+    const pageSongs = songs.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+    const handleDeleteSong = React.useCallback(async (songId) => {
         if (!confirm('Remove this song from your library?')) return;
 
         try {
@@ -257,13 +286,14 @@ const Library = () => {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (res.ok) {
+                // Optimistic: drop the row locally instead of refetching 748 KB.
+                setSongs((prev) => prev.filter((s) => s.id !== songId));
                 toast({ title: "Song removed", status: "success", duration: 2000 });
-                fetchLibrary();
             }
         } catch (error) {
             toast({ title: "Failed to delete song", status: "error", duration: 2000 });
         }
-    };
+    }, [token, toast]);
 
     const handleAddToPlaylist = async (playlistId) => {
         try {
@@ -309,7 +339,7 @@ const Library = () => {
         }
     };
 
-    const handleGenreUpdate = async (songId, newGenre) => {
+    const handleGenreUpdate = React.useCallback(async (songId, newGenre) => {
         try {
             const res = await fetch(`/api/songs/${songId}/genre`, {
                 method: 'PUT',
@@ -320,13 +350,14 @@ const Library = () => {
                 body: JSON.stringify({ genre: newGenre })
             });
             if (res.ok) {
+                // Optimistic: patch the one row instead of refetching all.
+                setSongs((prev) => prev.map((s) => (s.id === songId ? { ...s, genre: newGenre } : s)));
                 toast({ title: "Genre updated", status: "success", duration: 2000 });
-                fetchLibrary();
             }
         } catch (error) {
             toast({ title: "Failed to update genre", status: "error", duration: 2000 });
         }
-    };
+    }, [token, toast]);
 
     return (
         <Container maxW="container.xl" py={8}>
@@ -403,7 +434,7 @@ const Library = () => {
                                 </Tr>
                             </Thead>
                             <Tbody>
-                                {songs.map((song) => (
+                                {pageSongs.map((song) => (
                                     <DraggableSongRow
                                         key={song.id}
                                         song={song}
@@ -414,13 +445,33 @@ const Library = () => {
                                         setSelectedSong={setSelectedSong}
                                         setShowAddToPlaylist={setShowAddToPlaylist}
                                         handleDeleteSong={handleDeleteSong}
-                                        formatDuration={formatDuration}
                                         isSelected={!!selectedIds[song.id]}
                                         onToggleSelect={toggleSelect}
                                     />
                                 ))}
                             </Tbody>
                         </Table>
+                        <HStack justify="center" spacing={3} mt={4}>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                isDisabled={safePage === 0}
+                                onClick={() => setPage(safePage - 1)}
+                            >
+                                Previous
+                            </Button>
+                            <Text fontSize="sm" color="gray.400">
+                                Page {safePage + 1} of {pageCount} · showing {pageSongs.length} of {songs.length}
+                            </Text>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                isDisabled={safePage >= pageCount - 1}
+                                onClick={() => setPage(safePage + 1)}
+                            >
+                                Next
+                            </Button>
+                        </HStack>
                     </Box>
                 )}
 

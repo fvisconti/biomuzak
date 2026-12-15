@@ -7,10 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Performance pass**: playback now streams straight from the server (Range
+  requests, playback starts on first buffered chunks instead of after a full
+  file download, server-side seeking) and media responses clear the server-wide
+  write deadline so long tracks are not cut off; the SPA is code-split per
+  route with cacheable vendor chunks; nginx compresses API/JS payloads
+  (library JSON 748 KB -> 242 KB) and serves hashed assets immutable with
+  no-cache HTML; library rows are memoized with optimistic single-row updates
+  (checkbox clicks and genre/delete edits no longer re-render/refetch the
+  whole table); the library table is paginated 100 rows per page so paint
+  cost stays flat as the catalog grows; a new error boundary recovers from
+  failed chunk loads.
+
 ### Added
 - **Tidal device-flow fallback** behind `TIDAL_AUTH_FLOW=device`: pairing via
-  go-tiddl's device authorization (user code + approval link + background
-  wait) for deployments whose Tidal client cannot do interactive login;
+  a native device-authorization implementation (user code + approval link +
+  background wait; go-tiddl's was broken against current Tidal auth) for deployments whose Tidal client cannot do interactive login;
   `TIDAL_DEVICE_CLIENT_ID/SECRET` optionally override the credentials for the
   device flow only. Pairing is gated behind `TIDAL_PAIRING_ENABLED` (default
   off): Tidal currently rejects both known client types upstream (11102 on the
