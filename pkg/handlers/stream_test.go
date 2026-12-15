@@ -121,3 +121,48 @@ func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// deadlineCapture records the per-connection write deadline a handler sets.
+type deadlineCapture struct {
+	*httptest.ResponseRecorder
+	deadlineSet bool
+	deadline    time.Time
+}
+
+func (d *deadlineCapture) SetWriteDeadline(t time.Time) error {
+	d.deadlineSet = true
+	d.deadline = t
+	return nil
+}
+
+// TestStreamSongHandler_ClearsWriteDeadline: playback now streams at the
+// listening rate, so the response write outlives the server-wide 10-minute
+// WriteTimeout — a track longer than that would be cut off mid-audio. The
+// media handlers must clear the per-connection write deadline (Slowloris
+// remains mitigated by ReadHeaderTimeout/ReadTimeout at the server level).
+func TestStreamSongHandler_ClearsWriteDeadline(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
+		WithArgs(7).
+		WillReturnRows(sqlmock.NewRows([]string{"file_path"}).AddRow("abc123.mp3"))
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewStreamHandler(db, cfg, &fakeStreamStorage{data: []byte("ID3fakeaudio")})
+
+	token, _ := auth.GenerateJWT(99, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/songs/7/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req = withSongID(req, "7")
+
+	cap := &deadlineCapture{ResponseRecorder: httptest.NewRecorder()}
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.StreamSongHandler)).ServeHTTP(cap, req)
+
+	assert.Equal(t, http.StatusOK, cap.Code)
+	assert.True(t, cap.deadlineSet, "stream handler must set a write deadline")
+	assert.True(t, cap.deadline.IsZero(), "stream write deadline must be cleared, not the 10m default")
+}
