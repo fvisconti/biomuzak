@@ -58,14 +58,48 @@ SIMILAR_SONGS_LIMIT=3
 MUSIC_ROOT_HOST=/bigd
 MUSIC_ROOT_CONTAINER=/bigd
 
-# MinIO (required — the backend refuses to start without these; docker
+# Storage backend: "filesystem" serves library files in place from
+# STORAGE_ROOT (no copies of your files); "minio" stores objects in MinIO
+# and then the two MINIO_* keys below are required at startup.
+STORAGE_BACKEND=filesystem
+STORAGE_ROOT=/bigd
+STORAGE_UPLOAD_DIR=/root/uploads
+
+# MinIO credentials (required only when STORAGE_BACKEND=minio; docker
 # compose maps them from MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 MINIO_ACCESS_KEY=your-minio-access-key
 MINIO_SECRET_KEY=your-minio-secret-key
 
+# Tidal integration (optional). Pairing is gated off until an operator
+# confirms Tidal-side access works; see docs/USER_GUIDE.md.
+TIDAL_CLIENT_ID=
+TIDAL_CLIENT_SECRET=
+TIDAL_REDIRECT_URI=https://your-host/api/tidal/callback
+TIDAL_SCOPES=search.read collection.read playlists.read recommendations.read playback
+TIDAL_AUTH_FLOW=redirect
+TIDAL_PAIRING_ENABLED=false
+# Optional device-flow-only credential overrides:
+TIDAL_DEVICE_CLIENT_ID=
+TIDAL_DEVICE_CLIENT_SECRET=
+
 # Database URL (uses above variables)
 DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
 ```
+
+### Compression and caching
+
+The frontend container's nginx terminates the SPA and proxies `/api/` and
+`/rest/` to the backend:
+
+- JSON and JS/CSS payloads are gzipped (the library payload drops ~3x);
+- `/rest/` (Subsonic clients) is deliberately left uncompressed and
+  unbuffered — media streams are long-lived and latency-sensitive;
+- `/assets/*` (hashed filenames) is served `immutable` for a year and
+  `index.html` is `no-cache`, so redeploys never leave browsers pointing at
+  dead chunk names.
+
+If you put another proxy in front, keep TLS termination there and do not
+re-buffer media responses.
 
 ### Generate Secure JWT Secret
 

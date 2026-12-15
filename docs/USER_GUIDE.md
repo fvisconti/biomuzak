@@ -169,6 +169,8 @@ The library displays all your music in a sortable, filterable table:
 - **Sort**: Click column headers to sort
 - **Select**: Click on a song to play it
 - **Rate**: Click stars to rate songs (1-5 stars)
+- **Pagination**: the table shows 100 rows per page — use **Previous/Next**
+  below it; selections and sort order survive page changes
 
 ### Filters
 
@@ -176,8 +178,8 @@ Use the filter options to find music:
 - **Artist**: View all songs by an artist
 - **Album**: Browse complete albums
 - **Genre**: Filter by musical genre. Each stored audio file also carries
-  `genre`/`artist` tags in MinIO, so the library can be browsed from outside
-  the app; changing a song's genre keeps the tag in sync.
+  `genre`/`artist` tags on the file itself, so the library can be browsed from
+  outside the app; changing a song's genre keeps the tag in sync.
 - **Year**: Find music from specific years
 - **Rating**: Show only your favorite songs
 
@@ -190,6 +192,9 @@ Use the filter options to find music:
    - Volume control
    - Progress bar (click to seek)
 3. The player continues playing as you browse
+4. Playback **streams** from the server: audio starts as soon as the first
+   chunks buffer and seeking issues range requests — nothing is downloaded in
+   full before playback, however long the track
 
 ## Creating Playlists
 
@@ -282,6 +287,16 @@ records per-song success/failure counts in the status snapshot.
 ## Importing from Tidal
 
 The **Tidal** page imports audio from Tidal straight into your library.
+
+### Pairing and the operator gate
+
+Tidal access needs a server-side pairing: an operator signs in to Tidal once
+(OAuth redirect or device flow, chosen by `TIDAL_AUTH_FLOW`). Pairing is
+**disabled by default** (`TIDAL_PAIRING_ENABLED=false`) because Tidal's auth
+service currently rejects the client credentials available to self-hosted
+apps; while disabled the connect button is greyed out with an explanation.
+Once an operator enables the gate, the page walks you through approval and
+stores the credentials server-side — they never leave the server.
 
 ### How It Works
 
