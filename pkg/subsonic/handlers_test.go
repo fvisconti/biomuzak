@@ -223,7 +223,8 @@ func TestGetAlbumList2Key(t *testing.T) {
 		t.Fatalf("failed to create mock: %v", err)
 	}
 	defer db.Close()
-	mock.ExpectQuery(`SELECT DISTINCT artist, album FROM songs`).
+	mock.ExpectQuery(`GROUP BY artist, album`).
+		WithArgs(10, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"artist", "album"}).AddRow("Artist", "Album"))
 
 	handler := NewHandler(db, &config.Config{}, nil)

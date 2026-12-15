@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"go-postgres-example/pkg/models"
 )
@@ -193,6 +194,90 @@ func GetGenreCounts(ctx context.Context, db *sql.DB) ([]GenreCount, error) {
 			return nil, err
 		}
 		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// AlbumListQuery carries the getAlbumList2 contract parameters.
+type AlbumListQuery struct {
+	Type     string
+	Size     int
+	Offset   int
+	YearFrom int
+	YearTo   int
+	HasYears bool
+	UserID   int
+}
+
+// GetAlbumList returns one page of the album directory, honouring the
+// Subsonic size/offset/type contract with parameterized SQL only.
+func GetAlbumList(ctx context.Context, db *sql.DB, q AlbumListQuery) ([]*models.Album, error) {
+	// Play counts are not tracked, so frequent falls back to last_modified.
+	orderBy := "MAX(last_modified) DESC"
+	switch q.Type {
+	case "random":
+		orderBy = "RANDOM()"
+	case "alphabeticalByName":
+		orderBy = "album ASC, artist ASC"
+	case "alphabeticalByArtist":
+		orderBy = "artist ASC, album ASC"
+	}
+
+	from := "SELECT artist, album FROM songs WHERE album IS NOT NULL AND album != ''"
+	args := []interface{}{}
+	col := ""
+	if q.Type == "star" {
+		from = "SELECT s.artist, s.album FROM songs s" +
+			" JOIN user_songs us ON us.song_id = s.id" +
+			" WHERE us.user_id = $1 AND us.rating > 0" +
+			" AND s.album IS NOT NULL AND s.album != ''"
+		args = append(args, q.UserID)
+		col = "s."
+	}
+	if q.HasYears {
+		from += fmt.Sprintf(" AND %syear BETWEEN $%d AND $%d", col, len(args)+1, len(args)+2)
+		args = append(args, q.YearFrom, q.YearTo)
+	}
+	query := from + " GROUP BY artist, album ORDER BY " + orderBy +
+		fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, q.Size, q.Offset)
+
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var albums []*models.Album
+	for rows.Next() {
+		var album models.Album
+		if err := rows.Scan(&album.Artist, &album.Name); err != nil {
+			return nil, err
+		}
+		albums = append(albums, &album)
+	}
+	return albums, rows.Err()
+}
+
+// GetArtistIndex lists every artist with its song/album counts (the
+// getArtist-without-id directory some clients expect).
+func GetArtistIndex(ctx context.Context, db *sql.DB) ([]*models.ArtistCount, error) {
+	rows, err := db.QueryContext(ctx,
+		"SELECT artist, COUNT(*) AS songs_count, COUNT(DISTINCT album) AS album_count"+
+			" FROM songs WHERE artist IS NOT NULL AND artist != ''"+
+			" GROUP BY artist ORDER BY artist")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*models.ArtistCount
+	for rows.Next() {
+		var a models.ArtistCount
+		if err := rows.Scan(&a.Name, &a.Songs, &a.Albums); err != nil {
+			return nil, err
+		}
+		out = append(out, &a)
 	}
 	return out, rows.Err()
 }

@@ -60,6 +60,7 @@ type Index struct {
 type Artist struct {
 	ID         string  `xml:"id,attr" json:"id"`
 	Name       string  `xml:"name,attr" json:"name"`
+	SongsCount int     `xml:"songsCount,attr,omitempty" json:"songsCount,omitempty"`
 	AlbumCount int     `xml:"albumCount,attr,omitempty" json:"albumCount,omitempty"`
 	Albums     []Album `xml:"album,omitempty" json:"album,omitempty"`
 }

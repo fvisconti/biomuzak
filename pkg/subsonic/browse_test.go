@@ -102,7 +102,8 @@ func TestGetAlbums(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT DISTINCT artist, album FROM songs`).
+	mock.ExpectQuery(`GROUP BY artist, album`).
+		WithArgs(10, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"artist", "album"}).AddRow("A", "One"))
 
 	h := NewHandler(db, &config.Config{}, nil)
@@ -274,7 +275,8 @@ func TestGetChildren_RootFolderReturnsAllAlbums(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT DISTINCT artist, album FROM songs`).
+	mock.ExpectQuery(`GROUP BY artist, album`).
+		WithArgs(10, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"artist", "album"}).AddRow("A", "One"))
 
 	h := NewHandler(db, &config.Config{}, nil)

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Subsonic contract**: `getAlbumList2` now honours `size`/`offset`/`type`
+  (it returned the whole 2,018-album catalog for `size=20`, a 589 KB payload
+  clients like Tempo must page through); `getArtist` without an id returns the
+  artist index instead of "Artist not found".
+- **Storage**: the filesystem traversal guard rejected legitimate filenames
+  containing ".." as a substring (e.g. "Fred again.., Floating Points"),
+  404-ing their artwork and blocking their streams; only true path escapes
+  are rejected now.
+
 ### Changed
 - **Performance pass**: playback now streams straight from the server (Range
   requests, playback starts on first buffered chunks instead of after a full

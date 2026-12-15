@@ -32,3 +32,10 @@ type VirtualAlbum struct {
 	SongCount int    `json:"song_count"`
 	Year      int    `json:"year,omitempty"`
 }
+
+// ArtistCount is one row of the artist index (getArtist without id).
+type ArtistCount struct {
+	Name   string
+	Songs  int
+	Albums int
+}

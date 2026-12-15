@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,4 +126,24 @@ func TestFileSystemStorageDeleteNeverTouchesLibraryRoot(t *testing.T) {
 
 	require.NoError(t, s.DeleteObject(context.Background(), "drop.flac"))
 	require.NoFileExists(t, filepath.Join(upload, "drop.flac"))
+}
+
+// TestFileSystemAllowsDotDotSubstringInNames: a traversal guard must reject
+// names that ESCAPE the root, not names that merely contain ".." — real
+// library files look like "Fred again.., Floating Points - Ambery.flac".
+func TestFileSystemAllowsDotDotSubstringInNames(t *testing.T) {
+	s, _, _ := newTestFS(t)
+
+	_, err := s.GetFileStream(context.Background(), "hardTechno/Fred again.., X.flac")
+	if err != nil {
+		assert.NotContains(t, err.Error(), "invalid object name",
+			"legit filename with '..' substring must not be rejected as traversal")
+	}
+
+	for _, bad := range []string{"../escape.flac", "a/../../b.flac", ".."} {
+		_, err := s.GetFileStream(context.Background(), bad)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid object name",
+			"true traversal %q must stay rejected", bad)
+	}
 }

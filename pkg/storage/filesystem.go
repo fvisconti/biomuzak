@@ -42,10 +42,24 @@ func NewFileSystemStorage(root, uploadDir string) (*FileSystemStorage, error) {
 	return &FileSystemStorage{root: root, uploadDir: uploadDir}, nil
 }
 
+// unsafeObjectName reports whether an object name escapes the storage root.
+// A naive ".." substring check false-positives on real library filenames
+// ("Fred again.., Floating Points - Ambery.flac"), so only true path
+// escapes (and absolute paths) are rejected.
+func unsafeObjectName(name string) bool {
+	if name == "" || filepath.IsAbs(name) {
+		return true
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(name))
+	return cleaned == ".." ||
+		strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) ||
+		filepath.IsAbs(cleaned)
+}
+
 // resolve maps a relative object name to a path under the root, rejecting
 // anything that would escape it.
 func (s *FileSystemStorage) resolve(name string) (string, error) {
-	if name == "" || filepath.IsAbs(name) || strings.Contains(name, "..") {
+	if unsafeObjectName(name) {
 		return "", fmt.Errorf("invalid object name %q", name)
 	}
 	return filepath.Join(s.root, filepath.FromSlash(name)), nil
@@ -69,7 +83,7 @@ func (s *FileSystemStorage) Reference(_ context.Context, absPath string) (string
 
 // UploadFile writes new content into the upload directory.
 func (s *FileSystemStorage) UploadFile(_ context.Context, objectName string, reader io.Reader, _ int64, _ string) error {
-	if objectName == "" || filepath.IsAbs(objectName) || strings.Contains(objectName, "..") {
+	if unsafeObjectName(objectName) {
 		return fmt.Errorf("invalid object name %q", objectName)
 	}
 	path := filepath.Join(s.uploadDir, filepath.FromSlash(objectName))
@@ -93,7 +107,7 @@ func (s *FileSystemStorage) UploadFile(_ context.Context, objectName string, rea
 func (s *FileSystemStorage) GetFileStream(_ context.Context, objectName string) (ReadSeekCloser, error) {
 	for _, base := range []string{s.root, s.uploadDir} {
 		path := filepath.Join(base, filepath.FromSlash(objectName))
-		if strings.Contains(objectName, "..") || filepath.IsAbs(objectName) {
+		if unsafeObjectName(objectName) {
 			return nil, fmt.Errorf("invalid object name %q", objectName)
 		}
 		f, err := os.Open(path)
@@ -108,7 +122,7 @@ func (s *FileSystemStorage) GetFileStream(_ context.Context, objectName string) 
 // own files under the root) are never deleted here: removing a song from the
 // library must not destroy the original file on disk.
 func (s *FileSystemStorage) DeleteObject(_ context.Context, objectName string) error {
-	if objectName == "" || filepath.IsAbs(objectName) || strings.Contains(objectName, "..") {
+	if unsafeObjectName(objectName) {
 		return fmt.Errorf("invalid object name %q", objectName)
 	}
 	path := filepath.Join(s.uploadDir, filepath.FromSlash(objectName))

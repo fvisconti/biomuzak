@@ -10,6 +10,7 @@ import (
 	"go-postgres-example/pkg/config"
 	"go-postgres-example/pkg/db"
 	"go-postgres-example/pkg/metadata"
+	"go-postgres-example/pkg/middleware"
 	"go-postgres-example/pkg/models"
 )
 
@@ -131,7 +132,37 @@ func (h *Handler) GetSimilarSongs(w http.ResponseWriter, r *http.Request) {
 
 // GetAlbums is the /rest/getAlbums.view handler.
 func (h *Handler) GetAlbums(w http.ResponseWriter, r *http.Request) {
-	albums, err := db.GetAllAlbums(r.Context(), h.DB)
+	q := r.URL.Query()
+	// size/offset/type are part of the contract; ignoring them sent clients
+	// the whole catalog (measured: 2,018 albums / 589 KB for size=20).
+	size, _ := strconv.Atoi(q.Get("size"))
+	if size <= 0 {
+		size = 10
+	}
+	if size > 500 {
+		size = 500
+	}
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	listType := q.Get("type")
+	if listType == "" {
+		listType = "recent"
+	}
+	yearFrom, _ := strconv.Atoi(q.Get("fromYear"))
+	yearTo, _ := strconv.Atoi(q.Get("toYear"))
+	userID, _ := middleware.GetUserIDFromContext(r.Context())
+
+	albums, err := db.GetAlbumList(r.Context(), h.DB, db.AlbumListQuery{
+		Type:     listType,
+		Size:     size,
+		Offset:   offset,
+		YearFrom: yearFrom,
+		YearTo:   yearTo,
+		HasYears: yearFrom > 0 || yearTo > 0,
+		UserID:   userID,
+	})
 	if err != nil {
 		failWith(w, r, 0, "Failed to get albums")
 		return
@@ -199,6 +230,27 @@ func (h *Handler) GetArtists(w http.ResponseWriter, r *http.Request) {
 
 // GetArtist is the /rest/getArtist.view handler.
 func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
+	// No id means the caller wants the artist index, not one artist.
+	if r.URL.Query().Get("id") == "" {
+		index, err := db.GetArtistIndex(r.Context(), h.DB)
+		if err != nil {
+			failWith(w, r, 0, "Failed to get artists")
+			return
+		}
+		list := &ArtistList{}
+		for _, a := range index {
+			list.Artists = append(list.Artists, Artist{
+				ID:         makeArtistID(a.Name),
+				Name:       a.Name,
+				SongsCount: a.Songs,
+				AlbumCount: a.Albums,
+			})
+		}
+		response := NewOkResponse()
+		response.ArtistList = list
+		respond(w, r, response)
+		return
+	}
 	artistName, err := parseArtistID(r.URL.Query().Get("id"))
 	if err != nil {
 		failWith(w, r, 70, "Artist not found")
