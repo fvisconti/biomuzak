@@ -438,6 +438,55 @@ docker compose up -d
 
 ## Production Deployment
 
+### Installing on another host
+
+The compose stack is portable: everything host-specific lives in `.env` plus the
+nginx lines below that stock configs do not provide. The deployment mechanism
+itself (nginx, TLS, firewall) stays the sysadmin's responsibility; this is the
+checklist of what the app side needs:
+
+1. **Prerequisites**: Docker with the compose plugin, nginx, certbot, and a DNS
+   name pointing at the host.
+2. **Clone and configure**:
+   ```bash
+   git clone <repo> && cd biomuzak
+   cp .env.example .env
+   ```
+   Set at minimum `POSTGRES_USER/PASSWORD/DB`, `JWT_SECRET`
+   (`openssl rand -base64 32`), `ADMIN_USERNAME/ADMIN_PASSWORD/ADMIN_EMAIL`,
+   `ALLOW_REGISTRATION=false`, and the storage block (`STORAGE_BACKEND`,
+   `STORAGE_ROOT`, `STORAGE_UPLOAD_DIR`) pointing at that host's library
+   directory; `MUSIC_ROOT_HOST`/`MUSIC_ROOT_CONTAINER` only if folder import is
+   used.
+3. **Start the stack**: `docker compose up -d --build`. The database starts
+   empty; the admin account is bootstrapped from `.env` on first start.
+4. **Host nginx**:
+   - Copy `deploy/nginx/biomuzak.mangrovia.io.conf` into `sites-available` and
+     set `server_name` to the domain and `proxy_pass` to
+     `127.0.0.1:<FRONTEND_PORT>` (the file header carries the install commands);
+   - `sudo certbot --nginx -d <domain> --redirect`;
+   - two one-liners stock configs do not provide:
+     - the password-scrubbing log format, so Subsonic clients that send
+       credentials in the query string (`p=` / `enc:` modes) never leak them
+       into the access log. In the `http` block (or a `conf.d/*.conf` snippet):
+       ```nginx
+       log_format biomuzak_noargs '$remote_addr - $remote_user [$time_local] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
+       ```
+       and in each server block:
+       ```nginx
+       access_log /var/log/nginx/biomuzak-access.log biomuzak_noargs;
+       ```
+     - HTTP/2 in the certbot-generated 443 server block: `http2 on;` (nginx
+       >= 1.25; on older versions append `http2` to the `listen 443 ssl` line).
+5. **Tidal (optional)**: register `https://<domain>/api/tidal/callback` in the
+   Tidal developer console, set `TIDAL_REDIRECT_URI` to match in `.env`, and
+   only then flip `TIDAL_PAIRING_ENABLED=true` (pairing ships gated off).
+6. **Verify**: `curl https://<domain>/api/health`, sign in through the web UI,
+   and open `https://<domain>/api/docs` for the API reference.
+
+No secrets are committed: `.env` is git-ignored and `.env.example` carries
+placeholders only.
+
 ### Security Considerations
 
 1. **Change default passwords**:
