@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
     Box, Heading, Text, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
     HStack, Button, Icon, Spinner, IconButton, useToast, useColorModeValue,
-    Select
+    Select, Badge
 } from '@chakra-ui/react';
 import { FiMusic, FiUpload, FiTrash2, FiArrowLeft, FiPlay, FiChevronUp, FiChevronDown, FiDownload } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
@@ -29,7 +29,7 @@ const PlaylistDetails = () => {
     // stored sort_key decides the order; clicking a column header persists a
     // new key. added_at (most recent first) is the default.
     const [sortKey, setSortKey] = useState('added_at');
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const toast = useToast();
     const { playPlaylist } = usePlayer();
     const { setOnDragEnd } = useDrag();
@@ -173,6 +173,9 @@ const PlaylistDetails = () => {
     if (loading) return <Spinner size="xl" mt={10} ml={10} />;
     if (!playlist) return null;
 
+    // Collections are globally discoverable; ownership gates mutation.
+    const isOwner = !!user && playlist.user_id === user.id;
+
     return (
         <Container maxW="container.xl" py={8} pb={24}>
             <VStack spacing={6} align="stretch">
@@ -188,6 +191,11 @@ const PlaylistDetails = () => {
                 <HStack justify="space-between">
                     <VStack align="start" spacing={1}>
                         <Heading as="h1" size="xl">{playlist.name}</Heading>
+                        {!isOwner && playlist.owner_name && (
+                            <Badge colorScheme="purple" variant="subtle">
+                                Owned by {playlist.owner_name}
+                            </Badge>
+                        )}
                         <Text color="gray.500">{playlist.songs ? playlist.songs.length : 0} songs</Text>
                     </VStack>
                     <HStack>
@@ -205,12 +213,16 @@ const PlaylistDetails = () => {
                         >
                             Download All
                         </Button>
-                        <Button leftIcon={<FiUpload />} colorScheme="brand" onClick={handleUploadToPlaylist}>
-                            Add Music
-                        </Button>
-                        <Button leftIcon={<FiTrash2 />} colorScheme="red" variant="outline" onClick={handleDeletePlaylist}>
-                            Delete
-                        </Button>
+                        {isOwner && (
+                            <Button leftIcon={<FiUpload />} colorScheme="brand" onClick={handleUploadToPlaylist}>
+                                Add Music
+                            </Button>
+                        )}
+                        {isOwner && (
+                            <Button leftIcon={<FiTrash2 />} colorScheme="red" variant="outline" onClick={handleDeletePlaylist}>
+                                Delete
+                            </Button>
+                        )}
                     </HStack>
                 </HStack>
 

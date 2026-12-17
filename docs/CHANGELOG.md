@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared collections**: playlists are now discoverable by every user (web
+  UI and Subsonic `getPlaylists`/`getPlaylist`), each labeled with its owner;
+  ownership still gates rename/delete/track changes, and ratings stay
+  per-user private. The account menu carries a working Admin Users entry.
 - **API documentation**: OpenAPI 3.0 spec at `/api/openapi.yaml` (canonical
   copy embedded at `pkg/apidocs/openapi.yaml`) plus a Swagger UI page at
   `/api/docs`; a build-time test fails if any registered `/api` route is

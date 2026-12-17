@@ -32,12 +32,7 @@ func parseSongIDs(raw string) ([]int, error) {
 // per-user: the user id comes from the authenticated Subsonic context, never
 // from a parameter.
 func (h *Handler) GetPlaylists(w http.ResponseWriter, r *http.Request) {
-	userID, ok := GetUserIDFromContext(r.Context())
-	if !ok {
-		failWith(w, r, 40, "Unauthorized")
-		return
-	}
-	playlists, err := db.GetUserPlaylists(h.DB, userID)
+	playlists, err := db.GetAllPlaylists(h.DB)
 	if err != nil {
 		failWith(w, r, 0, "Failed to get playlists")
 		return
@@ -64,17 +59,12 @@ func playlistToSubsonic(p *models.Playlist) SubsonicPlaylist {
 
 // GetPlaylist is the /rest/getPlaylist.view handler.
 func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request) {
-	userID, ok := GetUserIDFromContext(r.Context())
-	if !ok {
-		failWith(w, r, 40, "Unauthorized")
-		return
-	}
 	playlistID, err := strconv.Atoi(r.URL.Query().Get("id"))
 	if err != nil {
 		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
-	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
+	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil {
 		failWith(w, r, 70, "Playlist not found")
 		return
@@ -146,7 +136,7 @@ func (h *Handler) UpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Ownership check up front.
-	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
+	if _, err := db.GetOwnedPlaylistByID(h.DB, userID, playlistID); err != nil {
 		failWith(w, r, 70, "Playlist not found")
 		return
 	}
@@ -200,7 +190,7 @@ func (h *Handler) DeletePlaylist(w http.ResponseWriter, r *http.Request) {
 		failWith(w, r, 10, "Required parameter 'id' is missing or invalid")
 		return
 	}
-	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
+	if _, err := db.GetOwnedPlaylistByID(h.DB, userID, playlistID); err != nil {
 		failWith(w, r, 70, "Playlist not found")
 		return
 	}

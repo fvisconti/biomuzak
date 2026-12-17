@@ -47,16 +47,19 @@ func CreatePlaylist(db *sql.DB, userID int, name string) (*models.Playlist, erro
 }
 
 // GetUserPlaylists retrieves all playlists owned by a specific user.
-func GetUserPlaylists(db *sql.DB, userID int) ([]models.Playlist, error) {
+// GetAllPlaylists lists every playlist in the household, each with its
+// owner's display name: collections are globally discoverable by policy.
+func GetAllPlaylists(db *sql.DB) ([]models.Playlist, error) {
 	query := `
-		SELECT p.id, p.user_id, p.name, p.created_at, p.updated_at, p.sort_key, COUNT(ps.song_id) as song_count
+		SELECT p.id, p.user_id, p.name, p.created_at, p.updated_at, p.sort_key,
+		       COUNT(ps.song_id) as song_count, COALESCE(u.username, '') AS owner_name
 		FROM playlists p
+		LEFT JOIN users u ON u.id = p.user_id
 		LEFT JOIN playlist_songs ps ON p.id = ps.playlist_id
-		WHERE p.user_id = $1
-		GROUP BY p.id
+		GROUP BY p.id, u.username
 		ORDER BY p.created_at DESC
 	`
-	rows, err := db.Query(query, userID)
+	rows, err := db.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +68,7 @@ func GetUserPlaylists(db *sql.DB, userID int) ([]models.Playlist, error) {
 	var playlists []models.Playlist
 	for rows.Next() {
 		var p models.Playlist
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.CreatedAt, &p.UpdatedAt, &p.SortKey, &p.SongCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Name, &p.CreatedAt, &p.UpdatedAt, &p.SortKey, &p.SongCount, &p.OwnerName); err != nil {
 			return nil, err
 		}
 		playlists = append(playlists, p)
@@ -73,8 +76,36 @@ func GetUserPlaylists(db *sql.DB, userID int) ([]models.Playlist, error) {
 	return playlists, nil
 }
 
-// GetPlaylistByID retrieves a single playlist by its ID, checking for user ownership.
-func GetPlaylistByID(db *sql.DB, userID int, playlistID int) (*models.Playlist, error) {
+// GetPlaylistByID retrieves a single playlist by ID for reading: any
+// authenticated user may open any collection.
+func GetPlaylistByID(db *sql.DB, playlistID int) (*models.Playlist, error) {
+	query := `
+		SELECT p.id, p.user_id, p.name, p.created_at, p.updated_at, p.sort_key,
+		       COALESCE(u.username, '') AS owner_name
+		FROM playlists p
+		LEFT JOIN users u ON u.id = p.user_id
+		WHERE p.id = $1
+	`
+	playlist := &models.Playlist{}
+	err := db.QueryRow(query, playlistID).Scan(
+		&playlist.ID,
+		&playlist.UserID,
+		&playlist.Name,
+		&playlist.CreatedAt,
+		&playlist.UpdatedAt,
+		&playlist.SortKey,
+		&playlist.OwnerName,
+	)
+	if err != nil {
+		// Return the error, the handler can check for sql.ErrNoRows
+		return nil, err
+	}
+	return playlist, nil
+}
+
+// GetOwnedPlaylistByID is the mutation guard: it returns the playlist only
+// when it belongs to userID, so non-owners get sql.ErrNoRows (404).
+func GetOwnedPlaylistByID(db *sql.DB, userID int, playlistID int) (*models.Playlist, error) {
 	query := `
 		SELECT id, user_id, name, created_at, updated_at, sort_key
 		FROM playlists
@@ -90,7 +121,6 @@ func GetPlaylistByID(db *sql.DB, userID int, playlistID int) (*models.Playlist, 
 		&playlist.SortKey,
 	)
 	if err != nil {
-		// Return the error, the handler can check for sql.ErrNoRows
 		return nil, err
 	}
 	return playlist, nil

@@ -69,7 +69,7 @@ func (h *UploadHandler) Upload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid playlist ID", http.StatusBadRequest)
 			return
 		}
-		if _, err := db.GetPlaylistByID(h.DB, userID, parsed); err != nil {
+		if _, err := db.GetOwnedPlaylistByID(h.DB, userID, parsed); err != nil {
 			if err == sql.ErrNoRows {
 				http.Error(w, "Playlist not found", http.StatusNotFound)
 			} else {

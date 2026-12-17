@@ -3,6 +3,7 @@ package subsonic
 import (
 	"context"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -23,9 +24,9 @@ func TestGetPlaylistJSONHasEntryKey(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now()
-	mock.ExpectQuery(`SELECT id, user_id, name, created_at, updated_at, sort_key`).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key"}).
-			AddRow(1, 7, "Mix", now, now, 0))
+	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN users u")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key", "owner_name"}).
+			AddRow(1, 7, "Mix", now, now, "", "bob"))
 	mock.ExpectQuery(`FROM songs s`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}).
 			AddRow(11, "fp", "songs/a.flac", "Track A", "Artist", "Album", 2020, 1, "Rock", 200, 128, 1000, now, 1, now))

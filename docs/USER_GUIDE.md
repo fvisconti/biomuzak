@@ -202,6 +202,11 @@ Use the filter options to find music:
 
 ## Creating Playlists
 
+Playlists are **shared across the household**: every user on the server can
+see and open every playlist (also from Subsonic apps), and each shows its
+owner. Only the owner can rename it, delete it, or change its tracks; ratings
+stay personal to each user.
+
 Playlists help you organize your favorite music.
 
 ### Creating a New Playlist

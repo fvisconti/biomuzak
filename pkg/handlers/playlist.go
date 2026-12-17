@@ -44,7 +44,6 @@ func (h *PlaylistHandler) CreatePlaylistHandler(w http.ResponseWriter, r *http.R
 		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
 		return
 	}
-
 	var req CreatePlaylistRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -69,13 +68,7 @@ func (h *PlaylistHandler) CreatePlaylistHandler(w http.ResponseWriter, r *http.R
 
 // GetUserPlaylistsHandler handles fetching all playlists for the authenticated user.
 func (h *PlaylistHandler) GetUserPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
-	playlists, err := db.GetUserPlaylists(h.DB, userID)
+	playlists, err := db.GetAllPlaylists(h.DB)
 	if err != nil {
 		http.Error(w, "Failed to get playlists", http.StatusInternalServerError)
 		return
@@ -87,12 +80,6 @@ func (h *PlaylistHandler) GetUserPlaylistsHandler(w http.ResponseWriter, r *http
 
 // GetPlaylistHandler handles fetching a single playlist with its songs.
 func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
 	playlistIDStr := chi.URLParam(r, "playlistID")
 	playlistID, err := strconv.Atoi(playlistIDStr)
 	if err != nil {
@@ -100,7 +87,7 @@ func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
+	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -128,6 +115,7 @@ func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Requ
 		CreatedAt: playlist.CreatedAt,
 		UpdatedAt: playlist.UpdatedAt,
 		SortKey:   playlist.SortKey,
+		OwnerName: playlist.OwnerName,
 		Songs:     songs,
 	}
 
@@ -243,7 +231,7 @@ func (h *PlaylistHandler) AddSongToPlaylistHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -289,7 +277,7 @@ func (h *PlaylistHandler) RemoveSongFromPlaylistHandler(w http.ResponseWriter, r
 		return
 	}
 
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -344,7 +332,7 @@ func (h *PlaylistHandler) ReorderPlaylistSongsHandler(w http.ResponseWriter, r *
 	}
 
 	// Verify ownership first
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -399,7 +387,7 @@ func (h *PlaylistHandler) ReorderPlaylistOrderHandler(w http.ResponseWriter, r *
 	}
 
 	// Verify ownership first
-	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
+	if _, err := db.GetOwnedPlaylistByID(h.DB, userID, playlistID); err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
 		} else {
@@ -424,12 +412,6 @@ func (h *PlaylistHandler) ReorderPlaylistOrderHandler(w http.ResponseWriter, r *
 
 // DownloadPlaylistHandler zips and serves the songs in a playlist
 func (h *PlaylistHandler) DownloadPlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
 	playlistIDStr := chi.URLParam(r, "playlistID")
 	playlistID, err := strconv.Atoi(playlistIDStr)
 	if err != nil {
@@ -437,7 +419,7 @@ func (h *PlaylistHandler) DownloadPlaylistHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
+	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil {
 		http.Error(w, "Playlist not found", http.StatusNotFound)
 		return

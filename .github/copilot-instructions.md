@@ -15,16 +15,18 @@ audio embeddings (Essentia) used for "similar songs."
 
 ## Prime directives
 
-1. **Shared catalog, per-user playlists.** The song catalog is **global**: any
-   authenticated user can list, stream, and download any track. Genre editing
-   and song deletion are admin-only. The
-   per-user boundary is **playlists and ratings** — every playlist/rating query is
-   scoped to the requesting user, taken from the verified JWT claim and from nowhere
-   else — never a body field, path segment, or query parameter. Admin-only routes are
-   gated by the `is_admin` check in `pkg/middleware`. A query that returns another
-   user's *playlists* or *ratings*, or an admin route reachable without the admin
-   check, is a defect. (Deliberate change from the old per-user scoping; see
-   `docs/PLAN.md` E1.)
+1. **Shared catalog, discoverable-but-owned collections.** The song catalog is
+   **global**: any authenticated user can list, stream, and download any track.
+   Genre editing and song deletion are admin-only. **Playlists are globally
+   discoverable** (household policy): any authenticated user can list and open
+   any playlist, on the web UI and through Subsonic (`getPlaylists`,
+   `getPlaylist`), each labeled with its owner. **Ownership gates mutation**:
+   only the owner (or an admin) may rename, delete, or change tracks — enforced
+   by the scoped `GetOwnedPlaylistByID` guard and the `user_id` from the
+   verified JWT claim, never a body field, path segment, or query parameter.
+   **Ratings remain per-user private.** An admin route reachable without the
+   admin check is a defect. (Supersedes per-user playlist privacy; E1, CHANGELOG.)
+
 2. **Parameterized SQL only.** Every query binds values with `$1, $2, ...`. No
    `fmt.Sprintf` into query text, ever.
 3. **Data must never become code.** Every tunable is an environment variable with a

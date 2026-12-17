@@ -58,8 +58,15 @@ func playlistIDRequest(req *http.Request, id string) *http.Request {
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
 
-// expectPlaylistOwnership mocks the GetPlaylistByID ownership lookup
-// (including the new sort_key column).
+// expectGlobalPlaylistRead mocks the global playlist read: any user may open
+// any playlist, and the response carries the owner's display name.
+func expectGlobalPlaylistRead(mock sqlmock.Sqlmock, sortKey string) {
+	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN users u")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key", "owner_name"}).
+			AddRow(2, 1, "Mix", time.Now(), time.Now(), sortKey, "alice"))
+}
+
+// expectPlaylistOwnership mocks the scoped mutation guard (GetOwnedPlaylistByID).
 func expectPlaylistOwnership(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(regexp.QuoteMeta(
 		"SELECT id, user_id, name, created_at, updated_at, sort_key FROM playlists WHERE id = $1 AND user_id = $2")).
@@ -75,7 +82,7 @@ func TestGetPlaylist_PassesSortByParam(t *testing.T) {
 	}
 	defer db.Close()
 
-	expectPlaylistOwnership(mock)
+	expectGlobalPlaylistRead(mock, "added_at")
 	mock.ExpectQuery(`ORDER BY s\.title COLLATE "C"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
 			"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}))
@@ -97,7 +104,7 @@ func TestGetPlaylist_UnknownSortFallsBack(t *testing.T) {
 	}
 	defer db.Close()
 
-	expectPlaylistOwnership(mock)
+	expectGlobalPlaylistRead(mock, "added_at")
 	mock.ExpectQuery(`ORDER BY ps\.added_at DESC`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
 			"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}))
@@ -119,7 +126,7 @@ func TestGetPlaylist_RespondsWithSortKey(t *testing.T) {
 	}
 	defer db.Close()
 
-	expectPlaylistOwnership(mock)
+	expectGlobalPlaylistRead(mock, "added_at")
 	mock.ExpectQuery(`ORDER BY ps\.added_at DESC`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
 			"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}))
@@ -143,11 +150,7 @@ func TestGetPlaylist_UsesPersistedSortKey(t *testing.T) {
 	defer db.Close()
 
 	// No ?sort_by= param: the playlist's persisted sort_key (artist) decides.
-	mock.ExpectQuery(regexp.QuoteMeta(
-		"SELECT id, user_id, name, created_at, updated_at, sort_key FROM playlists WHERE id = $1 AND user_id = $2")).
-		WithArgs(2, 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key"}).
-			AddRow(2, 1, "Mix", time.Now(), time.Now(), "artist"))
+	expectGlobalPlaylistRead(mock, "artist")
 	mock.ExpectQuery(`ORDER BY s\.artist COLLATE "C"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
 			"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}))
