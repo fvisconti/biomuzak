@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
     Box, Heading, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
-    Badge, HStack, Icon, IconButton, Spinner, Menu, MenuButton, MenuList, MenuItem,
+    Badge, Editable, EditablePreview, EditableInput, HStack, Icon, IconButton, Spinner, Menu, MenuButton, MenuList, MenuItem,
     Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter,
     Button, Select, Input, Checkbox, Progress, useToast, Text, useColorModeValue
 } from '@chakra-ui/react';
@@ -27,7 +27,7 @@ const formatDuration = (seconds) => {
 };
 
 // Memoized: a checkbox click re-renders only the toggled row, not all 2,275.
-const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect }) => {
+const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect, isAdmin, onGenreOverride }) => {
     const { attributes, listeners, setNodeRef, transform } = useDraggable({
         id: `track-${song.id}`,
         data: { id: song.id, ...song },
@@ -76,7 +76,23 @@ const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSele
             <Td>{song.album || 'Unknown Album'}</Td>
             <Td>{song.year || '-'}</Td>
             <Td>
-                {song.playlists && song.playlists.length > 0 ? (
+                {isAdmin ? (
+                    <Editable
+                        defaultValue={song.manual_genre || (song.playlists && song.playlists[0]) || ''}
+                        onSubmit={(value) => onGenreOverride(song.id, value)}
+                    >
+                        <EditablePreview
+                            as={Badge}
+                            colorScheme="purple"
+                            variant="subtle"
+                            cursor="text"
+                            _hover={{ bg: 'purple.600' }}
+                        >
+                            {song.manual_genre || (song.playlists && song.playlists[0]) || '—'}
+                        </EditablePreview>
+                        <EditableInput />
+                    </Editable>
+                ) : song.playlists && song.playlists.length > 0 ? (
                     <Badge colorScheme="purple" variant="subtle">{song.playlists[0]}</Badge>
                 ) : (
                     <Text color="gray.500">—</Text>
@@ -145,7 +161,7 @@ const Library = () => {
     const [totalPages, setTotalPages] = useState(1);
     const [exportJob, setExportJob] = useState(null);
     const exportPollRef = React.useRef(null);
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const { playPlaylist } = usePlayer();
     const toast = useToast();
 
@@ -275,6 +291,25 @@ const Library = () => {
     useEffect(() => {
         setPage(1);
     }, [searchQuery, sortBy]);
+
+    const handleGenreOverride = React.useCallback(async (songId, value) => {
+        const trimmed = (value || '').trim();
+        if (!trimmed) return;
+        try {
+            const res = await fetch(`/api/songs/${songId}/genre`, {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ genre: trimmed }),
+            });
+            if (res.ok) {
+                setSongs((prev) => prev.map((s) => (s.id === songId ? { ...s, manual_genre: trimmed } : s)));
+            } else {
+                toast({ title: 'Failed to update label', status: 'error', duration: 3000 });
+            }
+        } catch (e) {
+            toast({ title: 'Failed to update label', status: 'error', duration: 3000 });
+        }
+    }, [token, toast]);
 
     const handleDeleteSong = React.useCallback(async (songId) => {
         if (!confirm('Remove this song from your library?')) return;
@@ -426,6 +461,8 @@ const Library = () => {
                                         handleDeleteSong={handleDeleteSong}
                                         isSelected={!!selectedIds[song.id]}
                                         onToggleSelect={toggleSelect}
+                                        isAdmin={!!user?.is_admin}
+                                        onGenreOverride={handleGenreOverride}
                                     />
                                 ))}
                             </Tbody>

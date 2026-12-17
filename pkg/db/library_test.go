@@ -23,10 +23,10 @@ func TestGetSongsByUserID_GlobalCatalog(t *testing.T) {
 
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5).
-		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2020, 2, "genre2", 200, 320, 22345, time.Now(), nil)
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5, "").
+		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2020, 2, "genre2", 200, 320, 22345, time.Now(), nil, "")
 
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
 		WithArgs(1).
@@ -59,8 +59,8 @@ func TestUpdateSongGenre_NoOwnershipCheck(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id")).
 		WithArgs("House").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE songs SET genre_id = $1 WHERE id = $2")).
-		WithArgs(1, 42).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE songs SET genre_id = $1, manual_genre = $2 WHERE id = $3")).
+		WithArgs(1, "House", 42).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
 	err = UpdateSongGenre(db, 42, "House")
@@ -107,9 +107,9 @@ func TestGetSongsByUserID_RatingIsolation(t *testing.T) {
 	// bound a different user, the rating column would be non-NULL.
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(10, "hash10", "path10", "Shared Song", "Artist", "Album", 2023, 0, "", 200, 320, 99999, time.Now(), nil)
+		AddRow(10, "hash10", "path10", "Shared Song", "Artist", "Album", 2023, 0, "", 200, 320, 99999, time.Now(), nil, "")
 
 	// The join predicate must carry the requesting user's ID (42) as $1.
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
@@ -180,9 +180,9 @@ func TestGetAlbumSongs_Global(t *testing.T) {
 
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), nil)
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), nil, "")
 
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
 		WithArgs(1, "album1", "artist1").

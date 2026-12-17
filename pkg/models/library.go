@@ -26,6 +26,9 @@ type LibrarySong struct {
 	// Playlists names every playlist containing this song, sorted: the
 	// library badge shows the song's playlist-based organization.
 	Playlists []string `json:"playlists,omitempty"`
+	// ManualGenre is the admin-set label override shown by the badge when
+	// present; the tag-derived Genre stays untouched for Subsonic clients.
+	ManualGenre string `json:"manual_genre,omitempty"`
 }
 
 // VirtualAlbum represents an album grouped from songs

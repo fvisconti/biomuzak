@@ -25,6 +25,7 @@ import (
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var playlistSongCols = []string{
@@ -267,4 +268,26 @@ func TestAddSongToPlaylist_SetsAddedAt(t *testing.T) {
 
 	assert.NoError(t, AddSongToPlaylist(db, 2, 5, 0))
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetPlaylistSongs_ExtendedSortWhitelist: album/year/duration are useful
+// sortable columns on playlist pages; each must reach the query as its own
+// ORDER BY literal, not silently fall back to added_at.
+func TestGetPlaylistSongs_ExtendedSortWhitelist(t *testing.T) {
+	cases := map[string]string{
+		"album":    `ORDER BY s\.album`,
+		"year":     `ORDER BY s\.year`,
+		"duration": `ORDER BY s\.duration`,
+	}
+	for key, want := range cases {
+		db, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		mock.ExpectQuery(want).
+			WithArgs(1).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "position", "added_at"}))
+		_, err = GetPlaylistSongs(db, 1, key)
+		require.NoError(t, err, "sort key %s must be whitelisted", key)
+		require.NoError(t, mock.ExpectationsWereMet())
+		db.Close()
+	}
 }

@@ -23,7 +23,7 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
 			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
-			us.rating
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
 		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
@@ -61,7 +61,7 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 		if err := rows.Scan(
 			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
 			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
-			&song.Rating,
+			&song.Rating, &song.ManualGenre,
 		); err != nil {
 			return nil, err
 		}
@@ -104,7 +104,7 @@ func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, so
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
 			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
-			us.rating
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
 		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
@@ -140,7 +140,7 @@ func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, so
 		if err := rows.Scan(
 			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
 			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
-			&song.Rating,
+			&song.Rating, &song.ManualGenre,
 		); err != nil {
 			return nil, 0, err
 		}
@@ -196,9 +196,9 @@ func UpdateSongGenre(db *sql.DB, songID int, genreName string) error {
 		return err
 	}
 
-	// Update song's genre
-	query := `UPDATE songs SET genre_id = $1 WHERE id = $2`
-	_, err = db.Exec(query, genreID, songID)
+	// Update song's genre and the manual badge override together.
+	query := `UPDATE songs SET genre_id = $1, manual_genre = $2 WHERE id = $3`
+	_, err = db.Exec(query, genreID, genreName, songID)
 	return err
 }
 
@@ -421,7 +421,7 @@ func GetAlbumSongs(db *sql.DB, userID int, albumName string, artistName string) 
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
 			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
-			us.rating
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
 		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
@@ -441,7 +441,7 @@ func GetAlbumSongs(db *sql.DB, userID int, albumName string, artistName string) 
 		if err := rows.Scan(
 			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
 			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
-			&song.Rating,
+			&song.Rating, &song.ManualGenre,
 		); err != nil {
 			return nil, err
 		}

@@ -17,6 +17,9 @@ var playlistSortColumns = map[string]string{
 	"title":    `s.title COLLATE "C" ASC, ps.position ASC`,
 	"artist":   `s.artist COLLATE "C" ASC, s.title COLLATE "C" ASC, ps.position ASC`,
 	"position": `ps.position ASC`,
+	"album":    `s.album COLLATE "C" ASC, ps.position ASC`,
+	"year":     `s.year ASC, ps.position ASC`,
+	"duration": `s.duration ASC, ps.position ASC`,
 }
 
 // playlistSortKeyError is returned for sort keys outside the whitelist.

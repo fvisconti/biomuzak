@@ -33,8 +33,8 @@ func TestGetLibraryHandler(t *testing.T) {
 	defer db.Close()
 
 	// Mock the database query
-	rows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5)
+	rows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre"}).
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5, "")
 
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").
 		WithArgs(1).
@@ -155,8 +155,8 @@ func TestUpdateSongGenreHandler_RetagsObject(t *testing.T) {
 	mock.ExpectQuery(`INSERT INTO genres \(name\) VALUES \(\$1\) ON CONFLICT \(name\) DO NOTHING RETURNING id`).
 		WithArgs("Funky").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
-	mock.ExpectExec(`UPDATE songs SET genre_id = \$1 WHERE id = \$2`).
-		WithArgs(9, 5).
+	mock.ExpectExec(`UPDATE songs SET genre_id = \$1, manual_genre = \$2 WHERE id = \$3`).
+		WithArgs(9, "Funky", 5).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
 		WithArgs(5).
@@ -199,9 +199,9 @@ func TestGetLibraryHandler_Pagination(t *testing.T) {
 		WithArgs(1).
 		WillReturnRows(countRows)
 
-	pageRows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5).
-		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2022, 1, "genre2", 200, 320, 12345, time.Now(), 0)
+	pageRows := sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre"}).
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5, "").
+		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2022, 1, "genre2", 200, 320, 12345, time.Now(), 0, "")
 	mock.ExpectQuery("LIMIT \\$2 OFFSET \\$3").
 		WithArgs(1, 100, 0).
 		WillReturnRows(pageRows)
@@ -272,8 +272,8 @@ func TestGetLibraryHandler_IncludesPlaylistNames(t *testing.T) {
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectQuery("^SELECT (.+) FROM songs s").WithArgs(1, 100, 0).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
-			AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre"}).
+			AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5, "myFunkyLabel"))
 	mock.ExpectQuery(`JOIN playlists p`).
 		WillReturnRows(sqlmock.NewRows([]string{"song_id", "name"}).
 			AddRow(1, "jazz").AddRow(1, "techno"))
@@ -293,5 +293,6 @@ func TestGetLibraryHandler_IncludesPlaylistNames(t *testing.T) {
 	songs := body["songs"].([]interface{})
 	song := songs[0].(map[string]interface{})
 	assert.Equal(t, []interface{}{"jazz", "techno"}, song["playlists"])
+	assert.Equal(t, "myFunkyLabel", song["manual_genre"])
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

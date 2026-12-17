@@ -46,6 +46,7 @@ const SortableSongRow = ({ song, index, token, handlePlaySong, handleDeleteSong 
             </Td>
             <Td>{song.artist || '-'}</Td>
             <Td>{song.album || '-'}</Td>
+            <Td>{song.year || '-'}</Td>
             <Td fontFamily="monospace">
                 {Math.floor(song.duration / 60)}:{(song.duration % 60).toString().padStart(2, '0')}
             </Td>

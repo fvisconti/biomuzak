@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Overridable library badge**: the playlist-name badge is editable for
+  admins (migration 0011 adds `songs.manual_genre`); the manual label wins
+  over the playlist name, tag-derived genres stay untouched for Subsonic.
+- **Playlist pages**: a YEAR column plus sortable Album/Year/Duration headers
+  (whitelisted ORDER BY literals, persisted per playlist like the existing
+  sorts); the library's Title/Artist/Album/Year/Duration headers sort on
+  click, verified end to end.
 - **Shared collections**: playlists are now discoverable by every user (web
   UI and Subsonic `getPlaylists`/`getPlaylist`), each labeled with its owner;
   ownership still gates rename/delete/track changes, and ratings stay

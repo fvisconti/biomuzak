@@ -285,8 +285,15 @@ const PlaylistDetails = () => {
                                     <Th cursor="pointer" onClick={() => handleSort('artist')}>
                                         Artist {sortKey === 'artist' && <FiChevronUp />}
                                     </Th>
-                                    <Th>Album</Th>
-                                    <Th>Duration</Th>
+                                    <Th cursor="pointer" onClick={() => handleSort('album')}>
+                                        Album {sortKey === 'album' && <FiChevronUp />}
+                                    </Th>
+                                    <Th cursor="pointer" onClick={() => handleSort('year')}>
+                                        Year {sortKey === 'year' && <FiChevronUp />}
+                                    </Th>
+                                    <Th cursor="pointer" onClick={() => handleSort('duration')}>
+                                        Duration {sortKey === 'duration' && <FiChevronUp />}
+                                    </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('added_at')}>
                                         Added {sortKey === 'added_at' && <FiChevronDown />}
                                     </Th>
