@@ -81,9 +81,13 @@ If you are an administrator:
 
 1. Login with your admin account
 2. Open the Admin page (the **Admin Users** entry in the sidebar)
-3. Create new users by entering a username and password
-   - Passwords are securely hashed on the server
-   - Email is optional and defaults to `username@local` if omitted
+3. Review existing users and delete users from the table
+   - Deletion asks for confirmation first
+
+Creating users is currently available only through the admin API
+(`POST /api/admin/users` with `{username, password, email?, is_admin?}`;
+passwords are hashed on the server, email is optional). The web form for
+this step is not built yet — the page lists and deletes, nothing more.
 
 ## Uploading Music
 
