@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Sort direction toggle**: clicking the already-active sort column now flips
+  to descending (library sorts server-side via `sort_dir`, playlist pages
+  re-order client-side); a stale in-flight playlist fetch could clobber the
+  sort the user just picked, and a stray ">" rendered next to the Title
+  header — both fixed.
+### Fixed
 - **Library playlist column**: the badge column now shows the first playlist
   each song belongs to (your genre-by-playlist organization) instead of the
   tag-derived genre label, which many files carried as noise; songs in no

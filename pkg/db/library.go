@@ -99,7 +99,7 @@ func libraryWhereClause(filters map[string]string, args []interface{}, argID int
 // GetSongsByUserIDPaged returns one page of the library plus the total count
 // of matching rows, for web clients that paginate server-side instead of
 // loading the whole catalog.
-func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, sortBy string, limit, offset int) ([]models.LibrarySong, int, error) {
+func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, sortBy, sortDir string, limit, offset int) ([]models.LibrarySong, int, error) {
 	base := `
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
@@ -125,6 +125,11 @@ func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, so
 			break
 		}
 	}
+	dirLiteral, ok := map[string]string{"asc": "ASC", "desc": "DESC"}[sortDir]
+	if !ok {
+		dirLiteral = "ASC"
+	}
+	orderBy += " " + dirLiteral
 	query := base + where + " ORDER BY " + orderBy + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	args = append(args, limit, offset)
 

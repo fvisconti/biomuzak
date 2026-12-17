@@ -67,7 +67,11 @@ func (h *LibraryHandler) GetLibraryHandler(w http.ResponseWriter, r *http.Reques
 	}
 	offset := (page - 1) * perPage
 
-	songs, total, err := db.GetSongsByUserIDPaged(h.DB, userID, filters, sortBy, perPage, offset)
+	sortDir := queryParams.Get("sort_dir")
+	if sortDir != "asc" && sortDir != "desc" {
+		sortDir = "asc"
+	}
+	songs, total, err := db.GetSongsByUserIDPaged(h.DB, userID, filters, sortBy, sortDir, perPage, offset)
 	if err == nil {
 		// Degrade gracefully: a failed playlist lookup costs the badge, not the page.
 		if names, nerr := db.GetSongPlaylistNames(r.Context(), h.DB); nerr == nil {

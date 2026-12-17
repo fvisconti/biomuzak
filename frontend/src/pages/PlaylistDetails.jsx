@@ -29,6 +29,8 @@ const PlaylistDetails = () => {
     // stored sort_key decides the order; clicking a column header persists a
     // new key. added_at (most recent first) is the default.
     const [sortKey, setSortKey] = useState('added_at');
+    const [sortDir, setSortDir] = useState('asc');
+    const sortSyncedRef = React.useRef(false);
     const { token, user } = useAuth();
     const toast = useToast();
     const { playPlaylist } = usePlayer();
@@ -37,7 +39,12 @@ const PlaylistDetails = () => {
     const emptyBorderColor = useColorModeValue('gray.300', 'gray.700');
 
     const handleSort = async (column) => {
-        if (sortKey === column) return; // direction is fixed server-side
+        if (sortKey === column) {
+            // second click on the same column flips direction
+            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+            return;
+        }
+        setSortDir('asc');
         setSortKey(column);
         setPlaylist((p) => (p ? { ...p, sort_key: column } : p));
         try {
@@ -48,8 +55,23 @@ const PlaylistDetails = () => {
         }
     };
 
-    // The server returns songs in the persisted order already.
-    const sortedSongs = playlist && playlist.songs ? playlist.songs : [];
+    // The server returns songs in the persisted order; the direction toggle
+    // re-orders the in-memory list client-side (playlists load whole).
+    const sortedSongs = React.useMemo(() => {
+        const songs = playlist && playlist.songs ? [...playlist.songs] : [];
+        const comparators = {
+            title: (a, b) => (a.title || '').localeCompare(b.title || ''),
+            artist: (a, b) => (a.artist || '').localeCompare(b.artist || ''),
+            album: (a, b) => (a.album || '').localeCompare(b.album || ''),
+            year: (a, b) => (a.year || 0) - (b.year || 0),
+            duration: (a, b) => (a.duration || 0) - (b.duration || 0),
+        };
+        const cmp = comparators[sortKey];
+        if (!cmp || sortKey === 'added_at') return songs;
+        const dir = sortDir === 'desc' ? -1 : 1;
+        songs.sort((a, b) => cmp(a, b) * dir);
+        return songs;
+    }, [playlist, sortKey, sortDir]);
 
     // Client-side pagination: the whole playlist is fetched once (drag
     // reordering needs the full id list), but only one page is rendered.
@@ -102,7 +124,13 @@ const PlaylistDetails = () => {
             const res = await apiClient.get(`/playlists/${playlistID}`);
             const data = res.data;
             setPlaylist(data);
-            if (data.sort_key) setSortKey(data.sort_key);
+            // Sync the persisted sort only on the very first load: later
+            // responses (including a stale in-flight one) must not clobber a
+            // sort the user just picked.
+            if (data.sort_key && !sortSyncedRef.current) {
+                sortSyncedRef.current = true;
+                setSortKey(data.sort_key);
+            }
         } catch (error) {
             console.error(error);
             if (error.response && error.response.status === 404) {
@@ -280,22 +308,22 @@ const PlaylistDetails = () => {
                                     <Th w="40px"></Th>
                                     <Th w="52px"></Th>
                                     <Th cursor="pointer" onClick={() => handleSort('title')}>
-                                        Title {sortKey === 'title' && <FiChevronUp />}
+                                        Title {sortKey === 'title' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('artist')}>
-                                        Artist {sortKey === 'artist' && <FiChevronUp />}
+                                        Artist {sortKey === 'artist' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('album')}>
-                                        Album {sortKey === 'album' && <FiChevronUp />}
+                                        Album {sortKey === 'album' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('year')}>
-                                        Year {sortKey === 'year' && <FiChevronUp />}
+                                        Year {sortKey === 'year' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('duration')}>
-                                        Duration {sortKey === 'duration' && <FiChevronUp />}
+                                        Duration {sortKey === 'duration' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
                                     <Th cursor="pointer" onClick={() => handleSort('added_at')}>
-                                        Added {sortKey === 'added_at' && <FiChevronDown />}
+                                        Added {sortKey === 'added_at' && (sortDir === 'desc' ? <FiChevronUp /> : <FiChevronDown />)}
                                     </Th>
                                     <Th></Th>
                                 </Tr>

@@ -296,3 +296,32 @@ func TestGetLibraryHandler_IncludesPlaylistNames(t *testing.T) {
 	assert.Equal(t, "myFunkyLabel", song["manual_genre"])
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestGetLibraryHandler_SortDirDesc: clicking the same column twice must flip
+// to descending; the direction reaches the query as a whitelisted literal.
+func TestGetLibraryHandler_SortDirDesc(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(`ORDER BY s\.artist DESC`).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre"}))
+	mock.ExpectQuery(`JOIN playlists p`).
+		WillReturnRows(sqlmock.NewRows([]string{"song_id", "name"}))
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewLibraryHandler(db, cfg, nil)
+	token, _ := auth.GenerateJWT(1, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/library?sort_by=artist&sort_dir=desc", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rr := httptest.NewRecorder()
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.GetLibraryHandler)).ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

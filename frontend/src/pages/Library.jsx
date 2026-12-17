@@ -152,6 +152,7 @@ const Library = () => {
     const { playlists, refreshPlaylists } = usePlaylists();
     const [loading, setLoading] = useState(true);
     const [sortBy, setSortBy] = useState('title');
+    const [sortDir, setSortDir] = useState('asc');
     const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
     const [selectedSong, setSelectedSong] = useState(null);
     const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -241,6 +242,15 @@ const Library = () => {
     const modalBg = useColorModeValue('white', 'gray.800');
     const emptyBorderColor = useColorModeValue('gray.300', 'gray.700');
 
+    const handleSortClick = React.useCallback((col) => {
+        if (sortBy === col) {
+            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+        } else {
+            setSortBy(col);
+            setSortDir('asc');
+        }
+    }, [sortBy]);
+
     const fetchAbortRef = React.useRef(null);
     const fetchLibrary = React.useCallback(async () => {
         // Cancel an in-flight fetch so rapid sort clicks cannot race.
@@ -251,6 +261,7 @@ const Library = () => {
         try {
             const url = new URL('/api/library', window.location.origin);
             url.searchParams.append('sort_by', sortBy);
+            url.searchParams.append('sort_dir', sortDir);
             url.searchParams.append('page', String(page));
             url.searchParams.append('per_page', String(PAGE_SIZE));
             if (searchQuery) {
@@ -276,7 +287,7 @@ const Library = () => {
                 setLoading(false);
             }
         }
-    }, [token, sortBy, searchQuery, page]);
+    }, [token, sortBy, sortDir, searchQuery, page]);
 
     // Playlist fetching is now handled by PlaylistContext
 
@@ -429,21 +440,21 @@ const Library = () => {
                                     </Th>
                                     <Th w="40px"></Th>
                                     <Th w="52px"></Th>
-                                    <Th cursor="pointer" onClick={() => setSortBy('title')}>>
-                                        Title {sortBy === 'title' && '↓'}
+                                    <Th cursor="pointer" onClick={() => handleSortClick('title')}>
+                                        Title {sortBy === 'title' && (sortDir === 'desc' ? '↓' : '↑')}
                                     </Th>
-                                    <Th cursor="pointer" onClick={() => setSortBy('artist')}>
-                                        Artist {sortBy === 'artist' && '↓'}
+                                    <Th cursor="pointer" onClick={() => handleSortClick('artist')}>
+                                        Artist {sortBy === 'artist' && (sortDir === 'desc' ? '↓' : '↑')}
                                     </Th>
-                                    <Th cursor="pointer" onClick={() => setSortBy('album')}>
-                                        Album {sortBy === 'album' && '↓'}
+                                    <Th cursor="pointer" onClick={() => handleSortClick('album')}>
+                                        Album {sortBy === 'album' && (sortDir === 'desc' ? '↓' : '↑')}
                                     </Th>
-                                    <Th cursor="pointer" onClick={() => setSortBy('year')}>
-                                        Year {sortBy === 'year' && '↓'}
+                                    <Th cursor="pointer" onClick={() => handleSortClick('year')}>
+                                        Year {sortBy === 'year' && (sortDir === 'desc' ? '↓' : '↑')}
                                     </Th>
                                     <Th>Playlists</Th>
-                                    <Th isNumeric cursor="pointer" onClick={() => setSortBy('duration')}>
-                                        Duration {sortBy === 'duration' && '↓'}
+                                    <Th isNumeric cursor="pointer" onClick={() => handleSortClick('duration')}>
+                                        Duration {sortBy === 'duration' && (sortDir === 'desc' ? '↓' : '↑')}
                                     </Th>
                                     <Th>Action</Th>
                                 </Tr>
