@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Account menu**: the Profile and Settings entries were stubs with no
+  handlers (dead clicks); they are gone, and admins now get a working
+  "Admin Users" entry in the same menu next to Logout.
 - **Admin Users page**: the only screen that talked to the API with raw
   axios (no Bearer token), so it rendered an empty list with no error after a
   silent 401; it now uses the shared authenticated client and shows a toast
