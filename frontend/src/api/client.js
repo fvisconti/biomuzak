@@ -95,3 +95,13 @@ export function cancelFolderImport() {
 }
 
 export default apiClient;
+
+// Admin: user management. Authenticated via the shared client interceptor;
+// pages must not use raw axios, or requests leave without the Bearer token.
+export function getAdminUsers() {
+    return apiClient.get('/admin/users').then((r) => r.data);
+}
+
+export function deleteAdminUser(id) {
+    return apiClient.delete(`/admin/users/${id}`).then((r) => r.data);
+}

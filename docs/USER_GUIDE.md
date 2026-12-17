@@ -80,7 +80,7 @@ biomuzak supports two onboarding modes:
 If you are an administrator:
 
 1. Login with your admin account
-2. Open the Admin page (link in the Library header)
+2. Open the Admin page (the **Admin Users** entry in the sidebar)
 3. Create new users by entering a username and password
    - Passwords are securely hashed on the server
    - Email is optional and defaults to `username@local` if omitted

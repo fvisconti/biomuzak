@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Admin Users page**: the only screen that talked to the API with raw
+  axios (no Bearer token), so it rendered an empty list with no error after a
+  silent 401; it now uses the shared authenticated client and shows a toast
+  on failures. User guide now points at the sidebar entry.
 - **Subsonic auth performance**: verified password verdicts are now cached
   (`SUBSONIC_AUTH_CACHE_TTL`, default 300 s) instead of running bcrypt at
   cost 14 on every request. Legacy-mode clients send the password per
