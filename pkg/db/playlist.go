@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -357,4 +358,29 @@ func GetOrCreatePlaylist(db *sql.DB, userID int, name string) (*models.Playlist,
 
 	// Create new playlist if not found
 	return CreatePlaylist(db, userID, name)
+}
+
+// GetSongPlaylistNames maps song IDs to the names of the playlists that
+// contain them, sorted by name.
+func GetSongPlaylistNames(ctx context.Context, db *sql.DB) (map[int][]string, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT ps.song_id, p.name
+		FROM playlist_songs ps
+		JOIN playlists p ON p.id = ps.playlist_id
+		ORDER BY ps.song_id, p.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[int][]string{}
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], name)
+	}
+	return out, rows.Err()
 }

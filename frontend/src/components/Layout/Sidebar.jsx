@@ -44,7 +44,10 @@ const DroppablePlaylistLink = ({ pl }) => {
         data: { type: 'playlist', id: pl.id, name: pl.name }
     });
 
-    const isActive = window.location.pathname === `/playlists/${pl.id}`;
+    // Subscribe to the router: a render-time window.location read goes stale
+    // on client-side navigation, which left the old playlist highlighted.
+    const location = useLocation();
+    const isActive = location.pathname === `/playlists/${pl.id}`;
     const activeColor = useColorModeValue('blue.600', 'white');
     const inactiveColor = useColorModeValue('gray.600', 'gray.500');
     const hoverBg = useColorModeValue('gray.100', 'gray.800');

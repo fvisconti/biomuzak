@@ -42,6 +42,8 @@ func TestGetLibraryHandler(t *testing.T) {
 	mock.ExpectQuery("^SELECT (.+) FROM songs s").
 		WithArgs(1, 100, 0).
 		WillReturnRows(rows)
+	mock.ExpectQuery(`JOIN playlists p`).
+		WillReturnRows(sqlmock.NewRows([]string{"song_id", "name"}))
 
 	// Create a new router
 	cfg := &config.Config{JWTSecret: "default-secret"}
@@ -203,6 +205,8 @@ func TestGetLibraryHandler_Pagination(t *testing.T) {
 	mock.ExpectQuery("LIMIT \\$2 OFFSET \\$3").
 		WithArgs(1, 100, 0).
 		WillReturnRows(pageRows)
+	mock.ExpectQuery(`JOIN playlists p`).
+		WillReturnRows(sqlmock.NewRows([]string{"song_id", "name"}))
 
 	cfg := &config.Config{JWTSecret: "default-secret"}
 	h := handlers.NewLibraryHandler(db, cfg, nil)
@@ -252,5 +256,42 @@ func TestGetLibraryHandler_PerPageCap(t *testing.T) {
 	var body map[string]interface{}
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 	assert.Equal(t, float64(500), body["per_page"])
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetLibraryHandler_IncludesPlaylistNames: the library badge shows a
+// song's playlist-based organization; the handler attaches each song's
+// playlist names from one extra query, sorted by name.
+func TestGetLibraryHandler_IncludesPlaylistNames(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery("SELECT COUNT\\(\\*\\)").WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery("^SELECT (.+) FROM songs s").WithArgs(1, 100, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating"}).
+			AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5))
+	mock.ExpectQuery(`JOIN playlists p`).
+		WillReturnRows(sqlmock.NewRows([]string{"song_id", "name"}).
+			AddRow(1, "jazz").AddRow(1, "techno"))
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewLibraryHandler(db, cfg, nil)
+	token, _ := auth.GenerateJWT(1, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/library", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	rr := httptest.NewRecorder()
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.GetLibraryHandler)).ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body map[string]interface{}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	songs := body["songs"].([]interface{})
+	song := songs[0].(map[string]interface{})
+	assert.Equal(t, []interface{}{"jazz", "techno"}, song["playlists"])
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

@@ -68,6 +68,16 @@ func (h *LibraryHandler) GetLibraryHandler(w http.ResponseWriter, r *http.Reques
 	offset := (page - 1) * perPage
 
 	songs, total, err := db.GetSongsByUserIDPaged(h.DB, userID, filters, sortBy, perPage, offset)
+	if err == nil {
+		// Degrade gracefully: a failed playlist lookup costs the badge, not the page.
+		if names, nerr := db.GetSongPlaylistNames(r.Context(), h.DB); nerr == nil {
+			for i := range songs {
+				songs[i].Playlists = names[songs[i].ID]
+			}
+		} else {
+			log.Printf("library: playlist names unavailable: %v", nerr)
+		}
+	}
 	if err != nil {
 		http.Error(w, "Failed to get songs from database", http.StatusInternalServerError)
 		return

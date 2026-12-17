@@ -4,7 +4,7 @@ import {
     Box, Heading, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
     Badge, HStack, Icon, IconButton, Spinner, Menu, MenuButton, MenuList, MenuItem,
     Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter,
-    Button, Select, Input, Checkbox, Progress, useToast, Editable, EditablePreview, EditableInput, Text, useColorModeValue
+    Button, Select, Input, Checkbox, Progress, useToast, Text, useColorModeValue
 } from '@chakra-ui/react';
 import { FiMusic, FiRefreshCw, FiPlay, FiMoreVertical, FiTrash2, FiPlusCircle, FiDownload, FiHardDrive } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
@@ -27,7 +27,7 @@ const formatDuration = (seconds) => {
 };
 
 // Memoized: a checkbox click re-renders only the toggled row, not all 2,275.
-const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, handleGenreUpdate, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect }) => {
+const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect }) => {
     const { attributes, listeners, setNodeRef, transform } = useDraggable({
         id: `track-${song.id}`,
         data: { id: song.id, ...song },
@@ -76,19 +76,11 @@ const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, handleG
             <Td>{song.album || 'Unknown Album'}</Td>
             <Td>{song.year || '-'}</Td>
             <Td>
-                <Editable
-                    defaultValue={song.genre || 'Unknown'}
-                    onSubmit={(newGenre) => handleGenreUpdate(song.id, newGenre)}
-                >
-                    <EditablePreview
-                        as={Badge}
-                        colorScheme="purple"
-                        variant="subtle"
-                        cursor="pointer"
-                        _hover={{ bg: 'purple.600' }}
-                    />
-                    <EditableInput />
-                </Editable>
+                {song.playlists && song.playlists.length > 0 ? (
+                    <Badge colorScheme="purple" variant="subtle">{song.playlists[0]}</Badge>
+                ) : (
+                    <Text color="gray.500">—</Text>
+                )}
             </Td>
             <Td isNumeric fontFamily="monospace">{formatDuration(song.duration)}</Td>
             <Td>
@@ -346,25 +338,6 @@ const Library = () => {
         }
     };
 
-    const handleGenreUpdate = React.useCallback(async (songId, newGenre) => {
-        try {
-            const res = await fetch(`/api/songs/${songId}/genre`, {
-                method: 'PUT',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ genre: newGenre })
-            });
-            if (res.ok) {
-                // Optimistic: patch the one row instead of refetching all.
-                setSongs((prev) => prev.map((s) => (s.id === songId ? { ...s, genre: newGenre } : s)));
-                toast({ title: "Genre updated", status: "success", duration: 2000 });
-            }
-        } catch (error) {
-            toast({ title: "Failed to update genre", status: "error", duration: 2000 });
-        }
-    }, [token, toast]);
 
     return (
         <Container maxW="container.xl" py={8}>
@@ -433,7 +406,7 @@ const Library = () => {
                                     <Th cursor="pointer" onClick={() => setSortBy('year')}>
                                         Year {sortBy === 'year' && '↓'}
                                     </Th>
-                                    <Th>Genre</Th>
+                                    <Th>Playlists</Th>
                                     <Th isNumeric cursor="pointer" onClick={() => setSortBy('duration')}>
                                         Duration {sortBy === 'duration' && '↓'}
                                     </Th>
@@ -448,7 +421,6 @@ const Library = () => {
                                         songs={songs}
                                         token={token}
                                         playPlaylist={playPlaylist}
-                                        handleGenreUpdate={handleGenreUpdate}
                                         setSelectedSong={setSelectedSong}
                                         setShowAddToPlaylist={setShowAddToPlaylist}
                                         handleDeleteSong={handleDeleteSong}

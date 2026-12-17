@@ -23,6 +23,9 @@ type LibrarySong struct {
 	FileSize        int64         `json:"file_size"`
 	LastModified    time.Time     `json:"last_modified"`
 	Rating          sql.NullInt64 `json:"rating"`
+	// Playlists names every playlist containing this song, sorted: the
+	// library badge shows the song's playlist-based organization.
+	Playlists []string `json:"playlists,omitempty"`
 }
 
 // VirtualAlbum represents an album grouped from songs

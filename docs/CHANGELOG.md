@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Library playlist column**: the badge column now shows the first playlist
+  each song belongs to (your genre-by-playlist organization) instead of the
+  tag-derived genre label, which many files carried as noise; songs in no
+  playlist show a dash. The sidebar playlist highlight follows navigation
+  again — it used to read `window.location` at render time and went stale on
+  client-side routing.
+### Fixed
 - **Account menu**: the Profile and Settings entries were stubs with no
   handlers (dead clicks); they are gone, and admins now get a working
   "Admin Users" entry in the same menu next to Logout.
