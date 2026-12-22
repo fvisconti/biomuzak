@@ -171,7 +171,17 @@ The library displays all your music in a sortable, filterable table:
 - **Cover art**: each row shows a small thumbnail of the file's embedded
   cover art; files without artwork get a neutral placeholder
 - **Sort**: Click column headers to sort
-- **Select**: Click on a song to play it
+- **Play**: Click the play button on a row
+- **Select & download**: Tick the row checkboxes to select songs (the header
+  checkbox selects the current page; selections survive page changes), then
+  **Download N selected** saves them as one zip archive. Selections larger
+  than `MAX_ARCHIVE_SONGS` (default 200) are refused with a message
+- **Select & add to playlist**: With songs selected, click **Add to playlist**,
+  pick one of your playlists, or type a new name and click **Create & add** —
+  the new playlist is created with the selected songs already in it.
+  Playlists that already contain the selection are flagged ("Already in
+  playlist" / "k of n already in"); songs already in the target playlist are
+  skipped, never duplicated or moved
 - **Rate**: Click stars to rate songs (1-5 stars)
 - **Pagination**: the table shows 100 rows per page — use **Previous/Next**
   below it; selections and sort order survive page changes
@@ -235,12 +245,46 @@ Playlists help you organize your favorite music.
 - **Rename**: Click the playlist name to edit
 - **Sort**: Click the **Title**, **Artist**, or **Added** column header to sort; the choice is saved with the playlist (new songs appear most-recent first by default)
 - **Reorder songs**: Drag and drop songs in the playlist — a manual order switches the playlist to that arrangement and keeps it
-- **Remove songs**: Click the **X** next to a song
-- **Delete playlist**: Click **Delete Playlist** (songs remain in your library)
+- **Select & download**: Tick row checkboxes (header checkbox selects the
+  current page), then **Download N selected** saves them as one zip archive
+- **Select & add to playlist**: Check songs here or in the library, click
+  **Add to playlist**, choose a playlist you own, or create a new one via
+  **Create & add** — the selection lands in the new playlist automatically.
+  Playlists that already contain the selection are flagged and skipped songs
+  are left untouched
+- **Remove from playlist**: Click the **X** next to a song — this only removes
+  the playlist entry; the song stays in the shared library and its audio file
+  is never touched
+- **Delete playlist**: Click **Delete Playlist** — deletes the playlist only;
+  songs stay in your library and audio files are never deleted
+
+Songs are **never deleted physically** anywhere in biomuzak: no playlist
+button or library action removes an audio file from disk or object storage.
 
 Playlists with many songs render 30 rows at a time; use the page-size
-selector (30/50/100) and Prev/Next to page through them. Drag-to-reorder
-works within the loaded pages and preserves the full order.
+selector (30/50/100) and Prev/Next above or below the table to page through
+them. Drag-to-reorder works within the loaded pages and preserves the full
+order.
+
+### Exporting a Playlist to Serato
+
+Serato DJ cannot import playlist files, but it reads crate files
+(`.crate`) from the volume that holds the music (its portable-library
+mechanism). The **Export to Serato** button on a playlist produces such a
+crate with the tracks remapped to your drive:
+
+1. On the playlist page, click **Export to Serato**.
+2. Enter the path where the library root is mirrored on your drive (for
+   example `/Volumes/toblerone/Playlists` if the server's library folder is
+   mirrored there). The dialog shows where the crate must be dropped.
+3. Download the `.crate` file and copy it into the shown `_Serato_/Subcrates/`
+   folder on the drive (create the folders if they don't exist yet).
+   Close Serato while you copy it — it rewrites its library on exit.
+4. Restart Serato with the drive connected: the crate appears and its
+   tracks link to the files on the drive. Tracks whose files are not on the
+   drive show as missing.
+
+The crate keeps the playlist's current sort order.
 
 ## Discovering Similar Songs
 

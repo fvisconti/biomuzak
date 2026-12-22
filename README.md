@@ -503,9 +503,13 @@ Configuration is managed through environment variables. See `.env.example` for a
 
 - `UPLOAD_DIR`: Directory for uploaded audio files (default: ./uploads)
 - `AUDIO_PROCESSOR_URL`: URL of the audio processor service (default: http://localhost:8000)
+- `AUDIO_PROCESSOR_CPUS`: CPU quota in cores for the audio-processor container (default: 8)
+- `AUDIO_PROCESSOR_THREADS`: TensorFlow/OMP threads per audio-processor worker (default: 4; the container's CPU quota still caps it)
 - `ALLOW_REGISTRATION`: Enables public registration endpoint when `true` (default: `false`)
 - `SIMILAR_SONGS_LIMIT`: How many similar tracks the "similar songs" panel returns for the playing song (default: 3)
 - `EXPORT_CONCURRENCY`: Max parallel workers when exporting songs to disk (default: 4)
+- `MAX_ARCHIVE_SONGS`: Max songs in one selection zip download (`POST /api/songs/download`, default: 200)
+- `DOWNLOAD_PREFETCH`: How many audio streams the zip downloader opens ahead of the writer (default: 2, bounded at 16)
 - `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_EMAIL`: Used once to bootstrap the first admin user if the users table is empty
 - `POSTGRES_USER`: PostgreSQL username (for Docker)
 - `POSTGRES_PASSWORD`: PostgreSQL password (for Docker)

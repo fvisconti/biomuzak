@@ -11,6 +11,12 @@ const PLACEHOLDER =
 // to the neutral placeholder on error.
 const SongThumb = ({ hash, size = 40 }) => {
     const [src, setSrc] = React.useState(`/api/artwork/${hash}`);
+    // The same component instance can outlive a song change (e.g. the
+    // persistent player bar), so reset on a new hash instead of showing the
+    // previous track's art or its placeholder.
+    React.useEffect(() => {
+        setSrc(`/api/artwork/${hash}`);
+    }, [hash]);
     return (
         <Image
             src={src}

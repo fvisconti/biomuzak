@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go-postgres-example/pkg/models"
 )
@@ -170,6 +171,38 @@ func GetPlaylistSongs(db *sql.DB, playlistID int, sortBy string) ([]models.Playl
 	return songs, nil
 }
 
+// GetPlaylistSongFilePaths returns only the stored file paths of a
+// playlist's songs, in the playlist's persisted order. Used by exports that
+// need paths but not the full song payload (e.g. the Serato crate), avoiding
+// a 15-column scan per song.
+func GetPlaylistSongFilePaths(db *sql.DB, playlistID int, sortBy string) ([]string, error) {
+	order, ok := playlistSortColumns[sortBy]
+	if !ok {
+		order = playlistSortColumns["added_at"]
+	}
+	query := `
+		SELECT s.file_path
+		FROM songs s
+		JOIN playlist_songs ps ON s.id = ps.song_id
+		WHERE ps.playlist_id = $1
+		ORDER BY ` + order
+	rows, err := db.Query(query, playlistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}
+
 // ErrPlaylistOrderMismatch marks a bulk order whose song set doesn't match
 // the playlist's contents (wrong count or a duplicated song ID).
 var ErrPlaylistOrderMismatch = errors.New("playlist order mismatch")
@@ -268,6 +301,109 @@ func DeletePlaylist(db *sql.DB, userID int, playlistID int) error {
 		return sql.ErrNoRows // Not found or not authorized
 	}
 	return nil
+}
+
+// AddSongsToPlaylist appends many songs to a playlist in ONE SQL statement,
+// preserving the given order. Songs already in the playlist are skipped
+// untouched (their position and added_at stay) and counted in skipped; no
+// per-song round trip happens. A database error leaves the playlist
+// unchanged. Returns (added, skipped, err).
+func AddSongsToPlaylist(db *sql.DB, playlistID int, songIDs []int) (int, int, error) {
+	if len(songIDs) == 0 {
+		return 0, 0, nil
+	}
+
+	// Explicit VALUES rows with bound placeholders: database/sql cannot bind
+	// a Go slice to one array parameter, and one statement keeps the whole
+	// selection to a single round trip. $1 is the playlist id, $2..$N+1 the
+	// song ids; the ordinal makes the insertion order deterministic.
+	values := make([]string, len(songIDs))
+	args := make([]any, 0, len(songIDs)+1)
+	args = append(args, playlistID)
+	for i, songID := range songIDs {
+		// The cast pins the parameter type: without it the CTE column is
+		// inferred as text and the integer join fails at runtime.
+		values[i] = fmt.Sprintf("($%d::int, %d)", i+2, i+1)
+		args = append(args, songID)
+	}
+
+	// fresh keeps only songs not already in the playlist; numbered assigns
+	// dense positions (1..k) in selection order after the current max so a
+	// skipped song leaves no gap; ON CONFLICT is the safety net for a
+	// concurrent add of the same song.
+	query := `
+		WITH base AS (
+			SELECT COALESCE(MAX(position), 0) AS max_pos
+			FROM playlist_songs
+			WHERE playlist_id = $1
+		), wanted(song_id, ord) AS (
+			VALUES ` + strings.Join(values, ", ") + `
+		), fresh AS (
+			SELECT w.song_id, w.ord
+			FROM wanted w
+			WHERE NOT EXISTS (
+				SELECT 1 FROM playlist_songs ps
+				WHERE ps.playlist_id = $1 AND ps.song_id = w.song_id
+			)
+		), numbered AS (
+			SELECT song_id, ROW_NUMBER() OVER (ORDER BY ord) AS ord
+			FROM fresh
+		)
+		INSERT INTO playlist_songs (playlist_id, song_id, position, added_at)
+		SELECT $1, n.song_id, b.max_pos + n.ord, NOW()
+		FROM numbered n CROSS JOIN base b
+		ON CONFLICT (playlist_id, song_id) DO NOTHING
+	`
+
+	res, err := db.Exec(query, args...)
+	if err != nil {
+		return 0, 0, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, 0, err
+	}
+	added := int(affected)
+	if added > len(songIDs) {
+		added = len(songIDs)
+	}
+	return added, len(songIDs) - added, nil
+}
+
+// PlaylistsContainingSongs maps each of the caller's playlists to the
+// selected song ids it already contains (only playlists with at least one
+// match appear). Used by the add-to-playlist dialog to flag already-present
+// songs before adding.
+func PlaylistsContainingSongs(db *sql.DB, userID int, songIDs []int) (map[int][]int, error) {
+	result := make(map[int][]int)
+	if len(songIDs) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, len(songIDs))
+	args := make([]any, 0, len(songIDs)+1)
+	args = append(args, userID)
+	for i, id := range songIDs {
+		placeholders[i] = fmt.Sprintf("$%d", i+2)
+		args = append(args, id)
+	}
+	query := "SELECT ps.playlist_id, ps.song_id FROM playlist_songs ps JOIN playlists p ON p.id = ps.playlist_id WHERE p.user_id = $1 AND ps.song_id IN (" +
+		strings.Join(placeholders, ", ") + ") ORDER BY ps.playlist_id, ps.song_id"
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var playlistID, songID int
+		if err := rows.Scan(&playlistID, &songID); err != nil {
+			return nil, err
+		}
+		result[playlistID] = append(result[playlistID], songID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // AddSongToPlaylist adds a song to a playlist.

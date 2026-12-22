@@ -139,12 +139,35 @@ func (h *TidalHandler) DevicePairStartHandler(w http.ResponseWriter, r *http.Req
 	})
 }
 
+// devicePairSnapshot is an immutable copy of a pair's observable state,
+// taken under the store mutex so pollers never race the background worker.
+type devicePairSnapshot struct {
+	status    string
+	username  string
+	errMsg    string
+	expiresAt time.Time
+}
+
+// snapshotDevicePair returns the visible state of a pair under the mutex.
+func (h *TidalHandler) snapshotDevicePair(pairID string) (devicePairSnapshot, bool) {
+	h.devicePairMu.Lock()
+	defer h.devicePairMu.Unlock()
+	pair, ok := h.pendingDevice[pairID]
+	if !ok {
+		return devicePairSnapshot{}, false
+	}
+	return devicePairSnapshot{
+		status:    pair.status,
+		username:  pair.username,
+		errMsg:    pair.errMsg,
+		expiresAt: pair.expiresAt,
+	}, true
+}
+
 // DevicePairStatusHandler reports the outcome of a device authorization.
 func (h *TidalHandler) DevicePairStatusHandler(w http.ResponseWriter, r *http.Request) {
 	pairID := r.URL.Query().Get("pairId")
-	h.devicePairMu.Lock()
-	pair, ok := h.pendingDevice[pairID]
-	h.devicePairMu.Unlock()
+	pair, ok := h.snapshotDevicePair(pairID)
 	if !ok || time.Now().After(pair.expiresAt) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Unknown pair"})
 		return

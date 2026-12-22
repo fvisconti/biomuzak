@@ -1,6 +1,6 @@
 import React from 'react';
 import { Flex, IconButton, Input, InputGroup, InputLeftElement, Avatar, Text, useColorMode, Menu, MenuButton, MenuList, MenuItem, useColorModeValue } from '@chakra-ui/react';
-import { FiSearch, FiSun, FiMoon, FiBell, FiUser } from 'react-icons/fi';
+import { FiSearch, FiSun, FiMoon, FiUser } from 'react-icons/fi';
 import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
@@ -59,12 +59,8 @@ const TopBar = () => {
                     aria-label="Toggle theme"
                     color="gray.400"
                 />
-                <IconButton
-                    icon={<FiBell />}
-                    variant="ghost"
-                    aria-label="Notifications"
-                    color="gray.400"
-                />
+                {/* The notifications bell was a dead placeholder (no menu, no
+                    handler) — removed rather than left as a dead click. */}
 
                 <Menu>
                     <MenuButton>

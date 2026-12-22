@@ -14,6 +14,10 @@ export const PlayerProvider = ({ children }) => {
     const [duration, setDuration] = useState(0);
     const [loading, setLoading] = useState(false);
     const [similarSongs, setSimilarSongs] = useState([]);
+    // Why the similar list is empty: 'no-embedding' (the song has no
+    // embedding yet — an admin backfill generates them), 'error' (the
+    // request failed), or null (loaded, just no matches).
+    const [similarNote, setSimilarNote] = useState(null);
 
     const audioRef = useRef(new Audio());
 
@@ -43,22 +47,26 @@ export const PlayerProvider = ({ children }) => {
     }, [queue, currentIndex]);
 
     // Fetch similar tracks whenever the current song changes. A song with no
-    // embedding (or no similar matches) yields an empty list — a graceful
-    // empty state, never an error.
+    // embedding (or no similar matches) yields an empty list plus a note the
+    // player bar can explain — never a silent dead end.
     useEffect(() => {
         if (!currentSong) {
             setSimilarSongs([]);
+            setSimilarNote(null);
             return;
         }
         let cancelled = false;
+        setSimilarNote(null);
         getSimilarSongs(currentSong.id)
             .then((res) => {
                 if (cancelled) return;
                 const list = Array.isArray(res.data) ? res.data : [];
                 setSimilarSongs(list);
             })
-            .catch(() => {
-                if (!cancelled) setSimilarSongs([]);
+            .catch((err) => {
+                if (cancelled) return;
+                setSimilarSongs([]);
+                setSimilarNote(err && err.status === 404 ? 'no-embedding' : 'error');
             });
         return () => {
             cancelled = true;
@@ -144,13 +152,14 @@ export const PlayerProvider = ({ children }) => {
         duration,
         loading,
         similarSongs,
+        similarNote,
         togglePlay,
         playNext,
         playPrev,
         playSong,
         playPlaylist,
         seek
-    }), [currentSong, isPlaying, progress, duration, loading, similarSongs, togglePlay, playNext, playPrev, playSong, playPlaylist, seek]);
+    }), [currentSong, isPlaying, progress, duration, loading, similarSongs, similarNote, togglePlay, playNext, playPrev, playSong, playPlaylist, seek]);
 
     return (
         <PlayerContext.Provider value={value}>

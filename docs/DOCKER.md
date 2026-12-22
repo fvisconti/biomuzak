@@ -51,6 +51,8 @@ PORT=8080
 UPLOAD_DIR=/root/uploads
 AUDIO_PROCESSOR_URL=http://audio-processor:8000
 EXPORT_CONCURRENCY=4
+MAX_ARCHIVE_SONGS=200
+DOWNLOAD_PREFETCH=2
 SIMILAR_SONGS_LIMIT=3
 
 # Folder import: read-only host mount visible inside the backend container;
@@ -173,6 +175,10 @@ docker compose exec postgres pg_isready -U musicuser
 **Dependencies**: Essentia (TF-enabled build: `essentia-tensorflow`), FastAPI, NumPy
 
 Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`). The essentia dependency must stay the **TF-enabled** `essentia-tensorflow` package: the plain `essentia` PyPI wheels ship without TensorFlow bindings, so `TensorflowPredictMAEST` does not exist there.
+
+The container runs uvicorn with `--workers 4` and `--timeout-worker-healthcheck 1800`. Keep the long healthcheck timeout if you override the command: MAEST inference holds the Python GIL, so a worker busy embedding a track cannot answer uvicorn's worker ping until it finishes; the default 5s timeout makes the supervisor kill workers mid-request and leaves the catalog without embeddings.
+
+The compose service caps the container at `AUDIO_PROCESSOR_CPUS` (default 8) cores and gives each of the 4 workers `AUDIO_PROCESSOR_THREADS` (default 4) TensorFlow/OMP threads; the CPU quota is what keeps embedding work from consuming every core on the host.
 
 **Test Endpoint**:
 ```bash
@@ -631,8 +637,9 @@ services:
 ```yaml
 services:
   audio-processor:
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+    command: uvicorn audio_processor.main:app --host 0.0.0.0 --port 8000 --workers 4 --timeout-worker-healthcheck 1800
 ```
+Keep `--timeout-worker-healthcheck` well above a full inference — see the Audio Processor section above.
 
 ### Backend
 

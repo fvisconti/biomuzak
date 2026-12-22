@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, VStack, Link, Icon, Text, Divider, useColorModeValue } from '@chakra-ui/react';
-import { FiHome, FiMusic, FiList, FiDisc, FiUploadCloud, FiCloud } from 'react-icons/fi';
+import { FiMusic, FiList, FiDisc, FiUploadCloud, FiCloud } from 'react-icons/fi';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { usePlaylists } from '../../context/PlaylistContext';
@@ -92,7 +92,17 @@ const Sidebar = () => {
             overflowY="auto"
         >
             <Box px={5} mb={8}>
-                <Text fontSize="2xl" fontWeight="bold" color={logoColor} letterSpacing="tight">
+                {/* The logo is the home link: "/" redirects to the library,
+                    so the old separate Home entry was a duplicate. */}
+                <Text
+                    as={RouterLink}
+                    to="/"
+                    fontSize="2xl"
+                    fontWeight="bold"
+                    color={logoColor}
+                    letterSpacing="tight"
+                    _hover={{ opacity: 0.8, textDecoration: 'none' }}
+                >
                     BIOMUZAK
                 </Text>
             </Box>
@@ -101,7 +111,6 @@ const Sidebar = () => {
                 <Text px={5} fontSize="xs" fontWeight="bold" textTransform="uppercase" letterSpacing="widest" mb={2}>
                     Menu
                 </Text>
-                <NavItem icon={FiHome} to="/">Home</NavItem>
                 <NavItem icon={FiMusic} to="/library">Library</NavItem>
                 <NavItem icon={FiCloud} to="/tidal">Tidal</NavItem>
 

@@ -86,12 +86,28 @@ type Config struct {
 	// SimilarSongsLimit: how many similar tracks to return for the playing song.
 	// Falls back to DefaultSimilarSongsLimit when unset or invalid.
 	SimilarSongsLimit int
+
+	// MaxArchiveSongs caps how many songs a single selection-download request
+	// (POST /api/songs/download) may hold. Falls back to
+	// DefaultMaxArchiveSongs when unset or invalid.
+	MaxArchiveSongs int
+
+	// DownloadPrefetch is how many file streams the archive downloader opens
+	// ahead of the writer (bounded; hides object-store open latency). Falls
+	// back to DefaultDownloadPrefetch when unset or invalid.
+	DownloadPrefetch int
 }
 
 // DefaultSimilarSongsLimit is the documented default for SIMILAR_SONGS_LIMIT
 // (.env.example, docs/DOCKER.md). Referenced by New() and by the similar-
 // songs handler's defensive clamp so the value is not duplicated.
 const DefaultSimilarSongsLimit = 3
+
+// DefaultMaxArchiveSongs is the documented default for MAX_ARCHIVE_SONGS.
+const DefaultMaxArchiveSongs = 200
+
+// DefaultDownloadPrefetch is the documented default for DOWNLOAD_PREFETCH.
+const DefaultDownloadPrefetch = 2
 
 // New creates a new Config struct
 func New() *Config {
@@ -138,6 +154,9 @@ func New() *Config {
 		ExportConcurrency: getEnvInt("EXPORT_CONCURRENCY", 4),
 
 		SimilarSongsLimit: getEnvInt("SIMILAR_SONGS_LIMIT", DefaultSimilarSongsLimit),
+
+		MaxArchiveSongs:  getEnvInt("MAX_ARCHIVE_SONGS", DefaultMaxArchiveSongs),
+		DownloadPrefetch: getEnvInt("DOWNLOAD_PREFETCH", DefaultDownloadPrefetch),
 	}
 
 	// Prefer explicit DATABASE_URL if provided

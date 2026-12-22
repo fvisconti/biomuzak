@@ -3,15 +3,14 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import {
     Box, Heading, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
     Badge, Editable, EditablePreview, EditableInput, HStack, Icon, IconButton, Spinner, Menu, MenuButton, MenuList, MenuItem,
-    Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter,
-    Button, Select, Input, Checkbox, Progress, useToast, Text, useColorModeValue
+    Button, Checkbox, useToast, Text, useColorModeValue
 } from '@chakra-ui/react';
-import { FiMusic, FiRefreshCw, FiPlay, FiMoreVertical, FiTrash2, FiPlusCircle, FiDownload, FiHardDrive } from 'react-icons/fi';
+import { FiMusic, FiRefreshCw, FiPlay, FiMoreVertical, FiPlusCircle, FiDownload } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
-import { startExport, exportStatus } from '../api/tidal';
+import { downloadSongs, saveBlobResponse } from '../api/songs';
 import { usePlayer } from '../context/PlayerContext';
 import SongThumb from '../components/Music/SongThumb';
-import { usePlaylists } from '../context/PlaylistContext';
+import AddToPlaylistDialog from '../components/Music/AddToPlaylistDialog';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 
@@ -27,7 +26,7 @@ const formatDuration = (seconds) => {
 };
 
 // Memoized: a checkbox click re-renders only the toggled row, not all 2,275.
-const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSelectedSong, setShowAddToPlaylist, handleDeleteSong, isSelected, onToggleSelect, isAdmin, onGenreOverride }) => {
+const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, onAddToPlaylist, isSelected, onToggleSelect, isAdmin, onGenreOverride }) => {
     const { attributes, listeners, setNodeRef, transform } = useDraggable({
         id: `track-${song.id}`,
         data: { id: song.id, ...song },
@@ -112,10 +111,7 @@ const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSele
                     <MenuList>
                         <MenuItem
                             icon={<FiPlusCircle />}
-                            onClick={() => {
-                                setSelectedSong(song);
-                                setShowAddToPlaylist(true);
-                            }}
+                            onClick={() => onAddToPlaylist(song)}
                         >
                             Add to Playlist
                         </MenuItem>
@@ -127,13 +123,6 @@ const DraggableSongRow = React.memo(({ song, songs, token, playPlaylist, setSele
                             }}
                         >
                             Download Song
-                        </MenuItem>
-                        <MenuItem
-                            icon={<FiTrash2 />}
-                            onClick={() => handleDeleteSong(song.id)}
-                            color="red.400"
-                        >
-                            Delete Song
                         </MenuItem>
                     </MenuList>
                 </Menu>
@@ -149,26 +138,18 @@ const Library = () => {
     const searchQuery = queryParams.get('q') || '';
 
     const [songs, setSongs] = useState([]);
-    const { playlists, refreshPlaylists } = usePlaylists();
     const [loading, setLoading] = useState(true);
     const [sortBy, setSortBy] = useState('title');
     const [sortDir, setSortDir] = useState('asc');
     const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
-    const [selectedSong, setSelectedSong] = useState(null);
-    const [newPlaylistName, setNewPlaylistName] = useState('');
+    const [addSongIds, setAddSongIds] = useState([]);
     const [selectedIds, setSelectedIds] = useState({});
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
-    const [exportJob, setExportJob] = useState(null);
-    const exportPollRef = React.useRef(null);
     const { token, user } = useAuth();
     const { playPlaylist } = usePlayer();
     const toast = useToast();
-
-    React.useEffect(() => () => {
-        if (exportPollRef.current) clearInterval(exportPollRef.current);
-    }, []);
 
     const toggleSelect = React.useCallback((id) => {
         setSelectedIds((prev) => {
@@ -194,52 +175,22 @@ const Library = () => {
         });
     }, [songs]);
 
-    const startExportPolling = (jobId) => {
-        if (exportPollRef.current) clearInterval(exportPollRef.current);
-        exportPollRef.current = setInterval(async () => {
-            try {
-                const res = await exportStatus(jobId);
-                const job = res.data;
-                setExportJob(job);
-                if (job.status === 'done') {
-                    clearInterval(exportPollRef.current);
-                    exportPollRef.current = null;
-                    toast({
-                        title: `Export complete: ${job.done} written, ${job.skipped} skipped, ${job.failed} failed`,
-                        status: job.failed > 0 ? 'warning' : 'success',
-                        duration: 4000,
-                    });
-                }
-            } catch (e) {
-                // ignore transient errors
-            }
-        }, 1500);
-    };
-
-    const handleExportSelected = async () => {
+    // The selection leaves the browser as one zip archive — a plain
+    // download, not a server-side folder export.
+    const handleDownloadSelected = async () => {
         const ids = Object.keys(selectedIds).map(Number);
         if (ids.length === 0) {
-            toast({ title: 'Select at least one song to export', status: 'warning', duration: 2000 });
+            toast({ title: 'Select at least one song to download', status: 'warning', duration: 2000 });
             return;
         }
         try {
-            const res = await startExport(ids);
-            setExportJob({
-                id: res.data.jobId,
-                total: ids.length,
-                done: 0,
-                skipped: 0,
-                failed: 0,
-                status: 'running',
-                items: [],
-            });
-            startExportPolling(res.data.jobId);
+            const res = await downloadSongs(ids);
+            saveBlobResponse(res, 'songs.zip');
             setSelectedIds({});
         } catch (e) {
-            toast({ title: e.message || 'Failed to start export', status: 'error', duration: 3000 });
+            toast({ title: e?.message || 'Failed to download songs', status: 'error', duration: 3000 });
         }
     };
-    const modalBg = useColorModeValue('white', 'gray.800');
     const emptyBorderColor = useColorModeValue('gray.300', 'gray.700');
 
     const handleSortClick = React.useCallback((col) => {
@@ -322,85 +273,56 @@ const Library = () => {
         }
     }, [token, toast]);
 
-    const handleDeleteSong = React.useCallback(async (songId) => {
-        if (!confirm('Remove this song from your library?')) return;
+    // Songs are never deleted from the shared catalog or from disk; the
+    // library menu only offers Add to Playlist and Download Song.
 
-        try {
-            const res = await fetch(`/api/songs/${songId}`, {
-                method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (res.ok) {
-                // Optimistic: drop the row locally instead of refetching 748 KB.
-                setSongs((prev) => prev.filter((s) => s.id !== songId));
-                toast({ title: "Song removed", status: "success", duration: 2000 });
-            }
-        } catch (error) {
-            toast({ title: "Failed to delete song", status: "error", duration: 2000 });
-        }
-    }, [token, toast]);
-
-    const handleAddToPlaylist = async (playlistId) => {
-        try {
-            const res = await fetch(`/api/playlists/${playlistId}/songs`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ song_id: selectedSong.id })
-            });
-            if (res.ok) {
-                toast({ title: "Added to playlist", status: "success", duration: 2000 });
-                setShowAddToPlaylist(false);
-            }
-        } catch (error) {
-            toast({ title: "Failed to add to playlist", status: "error", duration: 2000 });
-        }
+    // Batch "Add to playlist": the dialog lets the user pick an owned
+    // playlist or create a new one (which gets the selection automatically).
+    const handleAddSelectedToPlaylist = () => {
+        const ids = Object.keys(selectedIds).map(Number);
+        if (ids.length === 0) return;
+        setAddSongIds(ids);
+        setShowAddToPlaylist(true);
     };
 
-    const handleCreateAndAddToPlaylist = async () => {
-        if (!newPlaylistName.trim()) return;
+    // Stable row callback: keeps the memoized row from re-rendering on every
+    // library render.
+    const handleAddSongToPlaylist = React.useCallback((song) => {
+        setAddSongIds([song.id]);
+        setShowAddToPlaylist(true);
+    }, []);
 
-        try {
-            // Create playlist
-            const createRes = await fetch('/api/playlists', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ name: newPlaylistName })
-            });
-
-            if (createRes.ok) {
-                const playlist = await createRes.json();
-                await handleAddToPlaylist(playlist.id);
-                setNewPlaylistName('');
-                refreshPlaylists();
-            }
-        } catch (error) {
-            toast({ title: "Failed to create playlist", status: "error", duration: 2000 });
-        }
+    const handlePlaylistAdded = () => {
+        setSelectedIds({});
+        fetchLibrary();
     };
 
 
     return (
         <Container maxW="container.xl" py={8}>
             <VStack spacing={6} align="stretch">
-                <HStack justify="space-between">
+                <HStack justify="space-between" flexWrap="wrap" spacing={3}>
                     <Heading as="h1" size="xl">
                         {searchQuery ? `Search Results for "${searchQuery}"` : `Library (${songs.length})`}
                     </Heading>
-                    <HStack spacing={3}>
+                    <HStack spacing={2} flexWrap="wrap">
                         <Button
                             size="sm"
                             variant="outline"
-                            leftIcon={<FiHardDrive />}
+                            leftIcon={<FiPlusCircle />}
                             isDisabled={Object.keys(selectedIds).length === 0}
-                            onClick={handleExportSelected}
+                            onClick={handleAddSelectedToPlaylist}
                         >
-                            Export {Object.keys(selectedIds).length > 0 ? `${Object.keys(selectedIds).length} ` : ''}selected
+                            Add to playlist
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            leftIcon={<FiDownload />}
+                            isDisabled={Object.keys(selectedIds).length === 0}
+                            onClick={handleDownloadSelected}
+                        >
+                            Download {Object.keys(selectedIds).length > 0 ? `${Object.keys(selectedIds).length} ` : ''}selected
                         </Button>
                         <IconButton
                             icon={<FiRefreshCw />}
@@ -467,9 +389,7 @@ const Library = () => {
                                         songs={songs}
                                         token={token}
                                         playPlaylist={playPlaylist}
-                                        setSelectedSong={setSelectedSong}
-                                        setShowAddToPlaylist={setShowAddToPlaylist}
-                                        handleDeleteSong={handleDeleteSong}
+                                        onAddToPlaylist={handleAddSongToPlaylist}
                                         isSelected={!!selectedIds[song.id]}
                                         onToggleSelect={toggleSelect}
                                         isAdmin={!!user?.is_admin}
@@ -501,78 +421,14 @@ const Library = () => {
                         </HStack>
                     </Box>
                 )}
-
-                {exportJob && (
-                    <Box
-                        p={4}
-                        border="1px solid"
-                        borderColor={emptyBorderColor}
-                        borderRadius="md"
-                    >
-                        <VStack spacing={3} align="stretch">
-                            <HStack justify="space-between">
-                                <HStack spacing={2}>
-                                    {exportJob.status === 'running' && <Spinner size="sm" color="blue.400" />}
-                                    <Text fontWeight="bold">
-                                        Export {exportJob.status === 'running' ? 'in progress' : 'complete'}
-                                    </Text>
-                                </HStack>
-                                <Text fontSize="sm" color="gray.500">
-                                    {exportJob.done + exportJob.skipped + exportJob.failed}/{exportJob.total} · {exportJob.done} written · {exportJob.skipped} skipped · {exportJob.failed} failed
-                                </Text>
-                            </HStack>
-                            <Progress
-                                value={exportJob.total > 0 ? Math.round(((exportJob.done + exportJob.skipped + exportJob.failed) / exportJob.total) * 100) : 0}
-                                size="sm"
-                                colorScheme="blue"
-                            />
-                        </VStack>
-                    </Box>
-                )}
             </VStack>
 
-            <Modal isOpen={showAddToPlaylist} onClose={() => setShowAddToPlaylist(false)}>
-                <ModalOverlay />
-                <ModalContent bg={modalBg}>
-                    <ModalHeader>Add to Playlist</ModalHeader>
-                    <ModalBody>
-                        <VStack spacing={4} align="stretch">
-                            <Box>
-                                <Text mb={2} fontSize="sm" color="gray.400">Select existing playlist:</Text>
-                                {playlists.map((playlist) => (
-                                    <Button
-                                        key={playlist.id}
-                                        w="full"
-                                        mb={2}
-                                        variant="outline"
-                                        onClick={() => handleAddToPlaylist(playlist.id)}
-                                    >
-                                        {playlist.name}
-                                    </Button>
-                                ))}
-                            </Box>
-                            <Box>
-                                <Text mb={2} fontSize="sm" color="gray.400">Or create new:</Text>
-                                <HStack>
-                                    <Input
-                                        placeholder="New playlist name"
-                                        value={newPlaylistName}
-                                        onChange={(e) => setNewPlaylistName(e.target.value)}
-                                    />
-                                    <Button colorScheme="brand" onClick={handleCreateAndAddToPlaylist}>
-                                        Create
-                                    </Button>
-                                </HStack>
-                            </Box>
-                        </VStack>
-                    </ModalBody>
-                    <ModalFooter>
-                        <Button variant="ghost" onClick={() => setShowAddToPlaylist(false)}>
-                            Cancel
-                        </Button>
-                    </ModalFooter>
-                </ModalContent>
-            </Modal>
+            <AddToPlaylistDialog
+                isOpen={showAddToPlaylist}
+                onClose={() => setShowAddToPlaylist(false)}
+                songIds={addSongIds}
+                onAdded={handlePlaylistAdded}
+            />
         </Container>
     );
 };

@@ -33,10 +33,14 @@ services:
       - MAEST_MODEL_PATH=${MAEST_MODEL_PATH:-/models/discogs-maest-10s-pw-2.pb}
       # Silence TF's GPU-probe log spam at import (CPU inference only).
       - TF_CPP_MIN_LOG_LEVEL=2
-      # MAEST inference on CPU: cap threads per uvicorn worker so the 4
-      # workers fit the host without oversubscribing its cores.
-      - TF_NUM_INTRAOP_THREADS=4
-      - OMP_NUM_THREADS=4
+      # MAEST inference on CPU: 4 threads per uvicorn worker; the cgroup
+      # CPU quota below caps the whole container at half the host's cores
+      # (8 of 16), so the rest of the host stays responsive.
+      - TF_NUM_INTRAOP_THREADS=${AUDIO_PROCESSOR_THREADS:-4}
+      - OMP_NUM_THREADS=${AUDIO_PROCESSOR_THREADS:-4}
+    # Half the host's processors: cap the container's CPU quota so the
+    # audio processor cannot consume every core on the host.
+    cpus: ${AUDIO_PROCESSOR_CPUS:-8}
     ports:
       - "127.0.0.1:${AUDIO_PROCESSOR_PORT:-8000}:8000"
     healthcheck:
@@ -96,9 +100,11 @@ services:
       - SUBSONIC_AUTH_CACHE_TTL=${SUBSONIC_AUTH_CACHE_TTL:-300}
       - TIDAL_DEVICE_CLIENT_ID=${TIDAL_DEVICE_CLIENT_ID:-}
       - TIDAL_DEVICE_CLIENT_SECRET=${TIDAL_DEVICE_CLIENT_SECRET:-}
-      # Similar-songs / export tuning (defaults match pkg/config)
+      # Similar-songs / export / download tuning (defaults match pkg/config)
       - SIMILAR_SONGS_LIMIT=${SIMILAR_SONGS_LIMIT:-3}
       - EXPORT_CONCURRENCY=${EXPORT_CONCURRENCY:-4}
+      - MAX_ARCHIVE_SONGS=${MAX_ARCHIVE_SONGS:-200}
+      - DOWNLOAD_PREFETCH=${DOWNLOAD_PREFETCH:-2}
     volumes:
       - upload_data:/root/uploads
       # The music tree: folder imports read it, and with the filesystem

@@ -228,7 +228,9 @@ func TestStartImportFolderHandlerProcessesTree(t *testing.T) {
 	for _, c := range calls {
 		require.Equal(t, 7, c.UserID)
 	}
-	require.Equal(t, []int{101, 102}, fp.embedsSnapshot())
+	// Stage 2 embeds the missing tracks with parallel workers, so the
+	// completion order is nondeterministic.
+	require.ElementsMatch(t, []int{101, 102}, fp.embedsSnapshot())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

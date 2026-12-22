@@ -178,13 +178,6 @@ func AddUserSong(db *sql.DB, userID int, songID int) error {
 	return err
 }
 
-// DeleteUserSong removes a song from the user's library
-func DeleteUserSong(db *sql.DB, userID int, songID int) error {
-	query := `DELETE FROM user_songs WHERE user_id = $1 AND song_id = $2`
-	_, err := db.Exec(query, userID, songID)
-	return err
-}
-
 // UpdateSongGenre updates the genre of a song. The catalog is shared, so any
 // authenticated user may update any song's genre; there is no ownership check.
 func UpdateSongGenre(db *sql.DB, songID int, genreName string) error {

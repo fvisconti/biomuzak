@@ -1,9 +1,12 @@
 package handlers_test
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,5 +59,66 @@ func TestGetSimilarSongsHandler_UsesConfiguredLimit(t *testing.T) {
 	middleware.Authenticator("default-secret")(http.HandlerFunc(h.GetSimilarSongsHandler)).ServeHTTP(rr, req)
 
 	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// neverDeleteStorage flags any DeleteObject call: song audio files must
+// never be deleted physically, not even when an admin purges the catalog row.
+type neverDeleteStorage struct {
+	fakeStreamStorage
+	deleted bool
+}
+
+func (s *neverDeleteStorage) DeleteObject(context.Context, string) error {
+	s.deleted = true
+	return errors.New("storage deletion must never be called for a song")
+}
+
+// TestDeleteSongHandler_NeverDeletesStorageObject asserts the admin catalog
+// purge deletes only the DB row and never calls Storage.DeleteObject.
+func TestDeleteSongHandler_NeverDeletesStorageObject(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM songs WHERE id = $1")).
+		WithArgs(7).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	st := &neverDeleteStorage{}
+	h := handlers.NewSongHandler(db, &config.Config{JWTSecret: "default-secret"}, st)
+
+	req := withSongID(httptest.NewRequest("DELETE", "/api/admin/songs/7", nil), "7")
+	rr := httptest.NewRecorder()
+	h.DeleteSongHandler(rr, req)
+
+	assert.Equal(t, http.StatusNoContent, rr.Code)
+	assert.False(t, st.deleted, "DeleteObject must never be called for a song")
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestDeleteSongHandler_NotFound asserts an unknown song id is a 404.
+func TestDeleteSongHandler_NotFound(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM songs WHERE id = $1")).
+		WithArgs(404).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	st := &neverDeleteStorage{}
+	h := handlers.NewSongHandler(db, &config.Config{JWTSecret: "default-secret"}, st)
+
+	req := withSongID(httptest.NewRequest("DELETE", "/api/admin/songs/404", nil), "404")
+	rr := httptest.NewRecorder()
+	h.DeleteSongHandler(rr, req)
+
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.False(t, st.deleted)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

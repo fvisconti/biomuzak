@@ -59,4 +59,10 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
 
-CMD ["uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# The healthcheck timeout must exceed a full MAEST inference: the
+# native Essentia call holds the GIL, so a worker busy embedding a track
+# cannot answer uvicorn's worker pings until it finishes, and the default
+# 5s timeout made the supervisor kill workers mid-request. A crashed
+# worker is still detected immediately via process liveness; this timeout
+# only bounds how long a genuinely hung worker may stall before restart.
+CMD ["uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--timeout-worker-healthcheck", "1800"]

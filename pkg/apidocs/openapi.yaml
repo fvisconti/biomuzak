@@ -230,17 +230,6 @@ paths:
                 format: binary
         "404":
           description: No embedded picture
-  /api/songs/{songID}:
-    delete:
-      tags: [songs]
-      summary: Delete a song from the library
-      parameters:
-        - $ref: "#/components/parameters/SongID"
-      responses:
-        "200":
-          description: Deleted
-        "404":
-          description: Unknown song
   /api/songs/{songID}/rate:
     post:
       tags: [songs]
@@ -337,6 +326,39 @@ paths:
               schema:
                 type: string
                 format: binary
+  /api/songs/download:
+    post:
+      tags: [songs]
+      summary: Download selected songs as one zip archive
+      description: >
+        Streams the requested songs as a single zip archive named
+        songs.zip, with entries named "Artist - Title". Songs missing
+        from the catalog are skipped; a selection where no song exists
+        is a 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Zip archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Empty or invalid selection
+        "404":
+          description: None of the selected songs exist
   /api/playlists:
     get:
       tags: [playlists]
@@ -366,6 +388,42 @@ paths:
       responses:
         "201":
           description: Created
+  /api/playlists/membership:
+    post:
+      tags: [playlists]
+      summary: Check which owned playlists already contain selected songs
+      description: >
+        Maps each playlist owned by the caller that contains at least one
+        of the given songs to the song ids it already holds. Used by the
+        add-to-playlist dialog to flag already-present selections.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Membership map keyed by playlist id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memberships:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: integer
+        "400":
+          description: Empty or invalid selection
   /api/playlists/{playlistID}:
     get:
       tags: [playlists]
@@ -419,6 +477,35 @@ paths:
               schema:
                 type: string
                 format: binary
+  /api/playlists/{playlistID}/export/serato:
+    get:
+      tags: [playlists]
+      summary: Playlist as a Serato portable crate (.crate)
+      description: >
+        Serves the playlist as a Serato .crate file with track paths remapped
+        to the drive given by base (e.g. /Volumes/toblerone/Playlists).
+        Drop the file into <volume root>/_Serato_/Subcrates/ so Serato picks
+        it up when the volume is connected.
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+        - name: base
+          in: query
+          required: true
+          description: Absolute path on the DJ machine where the library root is mirrored
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Crate file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Missing or invalid base path
+        "404":
+          description: Playlist not found
   /api/playlists/{playlistID}/songs:
     post:
       tags: [playlists]
@@ -438,6 +525,47 @@ paths:
       responses:
         "200":
           description: Added
+  /api/playlists/{playlistID}/songs/batch:
+    post:
+      tags: [playlists]
+      summary: Add a selection of songs to the playlist
+      description: >
+        Appends the given songs in one transaction, preserving selection
+        order and deduping repeated ids. Songs already present in the
+        playlist are skipped untouched and counted in skipped. Requires
+        playlist ownership.
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Songs added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  added:
+                    type: integer
+                  skipped:
+                    type: integer
+        "400":
+          description: Empty or invalid selection
+        "404":
+          description: Playlist not found or not owned by the caller
   /api/playlists/{playlistID}/songs/{songID}:
     delete:
       tags: [playlists]
@@ -682,12 +810,18 @@ paths:
   /api/admin/songs/{songID}:
     delete:
       tags: [admin]
-      summary: Hard-delete a song (admin)
+      summary: Remove a song from the catalog (admin; audio file untouched)
+      description: >
+        Deletes the song's catalog row for all users (ratings, playlist
+        entries and embeddings cascade). The audio file on disk / in object
+        storage is never deleted physically.
       parameters:
         - $ref: "#/components/parameters/SongID"
       responses:
-        "200":
-          description: Deleted
+        "204":
+          description: Catalog row removed
+        "404":
+          description: Unknown song
   /api/admin/genres:
     get:
       tags: [admin]

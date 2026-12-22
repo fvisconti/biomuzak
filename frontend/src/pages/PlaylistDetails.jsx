@@ -3,9 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
     Box, Heading, Text, VStack, Container, Table, Thead, Tbody, Tr, Th, Td,
     HStack, Button, Icon, Spinner, IconButton, useToast, useColorModeValue,
-    Select, Badge
+    Badge, Checkbox
 } from '@chakra-ui/react';
-import { FiMusic, FiUpload, FiTrash2, FiArrowLeft, FiPlay, FiChevronUp, FiChevronDown, FiDownload } from 'react-icons/fi';
+import { FiMusic, FiUpload, FiTrash2, FiArrowLeft, FiPlay, FiChevronUp, FiChevronDown, FiDownload, FiShare, FiPlusCircle } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
 import { useDrag } from '../context/DragContext';
@@ -18,7 +18,11 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 
 import SortableSongRow from '../components/Music/SortableSongRow';
+import SeratoExportDialog from '../components/Music/SeratoExportDialog';
+import AddToPlaylistDialog from '../components/Music/AddToPlaylistDialog';
+import PlaylistPager from '../components/Music/PlaylistPager';
 import apiClient from '../api/client';
+import { downloadSongs, saveBlobResponse } from '../api/songs';
 
 const PlaylistDetails = () => {
     const { playlistID } = useParams();
@@ -35,6 +39,9 @@ const PlaylistDetails = () => {
     const toast = useToast();
     const { playPlaylist } = usePlayer();
     const { setOnDragEnd } = useDrag();
+    const [showSeratoExport, setShowSeratoExport] = useState(false);
+    const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
+    const [addSongIds, setAddSongIds] = useState([]);
     const { refreshPlaylists } = usePlaylists();
     const emptyBorderColor = useColorModeValue('gray.300', 'gray.700');
 
@@ -81,6 +88,56 @@ const PlaylistDetails = () => {
     const maxPage = Math.max(1, Math.ceil(totalSongs / perPage));
     const safePage = Math.min(page, maxPage);
     const pageSongs = sortedSongs.slice((safePage - 1) * perPage, safePage * perPage);
+
+    // Selection mirrors the library page: keyed by song id, persists across
+    // pages, and the header checkbox toggles the current page only.
+    const [selectedIds, setSelectedIds] = useState({});
+    const selectedCount = Object.keys(selectedIds).length;
+    const toggleSelect = React.useCallback((id) => {
+        setSelectedIds((prev) => {
+            const next = { ...prev };
+            if (next[id]) delete next[id];
+            else next[id] = true;
+            return next;
+        });
+    }, []);
+    const allOnPageSelected = pageSongs.length > 0 && pageSongs.every((s) => selectedIds[s.id]);
+    const toggleSelectAllOnPage = () => {
+        setSelectedIds((prev) => {
+            const next = { ...prev };
+            const allOn = pageSongs.length > 0 && pageSongs.every((s) => next[s.id]);
+            pageSongs.forEach((s) => {
+                if (allOn) delete next[s.id];
+                else next[s.id] = true;
+            });
+            return next;
+        });
+    };
+
+    const handleDownloadSelected = async () => {
+        const ids = Object.keys(selectedIds).map(Number);
+        if (ids.length === 0) return;
+        try {
+            const res = await downloadSongs(ids);
+            saveBlobResponse(res, 'songs.zip');
+            setSelectedIds({});
+        } catch (e) {
+            toast({ title: e?.message || 'Failed to download songs', status: 'error' });
+        }
+    };
+
+    const handleAddSelectedToPlaylist = () => {
+        const ids = Object.keys(selectedIds).map(Number);
+        if (ids.length === 0) return;
+        setAddSongIds(ids);
+        setShowAddToPlaylist(true);
+    };
+
+    // The dialog only adds to another (or a new) playlist — the current
+    // playlist's songs cannot change here, so no refetch is needed.
+    const handlePlaylistAdded = () => {
+        setSelectedIds({});
+    };
 
     const handleDragEnd = async (event) => {
         const { active, over } = event;
@@ -153,14 +210,16 @@ const PlaylistDetails = () => {
         navigate('/upload', { state: { playlistID: parseInt(playlistID), playlistName: playlist?.name } });
     };
 
-    const handleDeleteSong = async (songID) => {
+    // Removes the song from THIS playlist only (DELETE .../songs/{id}); the
+    // song row in the catalog and the audio file are never touched.
+    const handleRemoveSong = async (songID) => {
         try {
             const res = await fetch(`/api/playlists/${playlistID}/songs/${songID}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (res.ok) {
-                toast({ title: "Song removed", status: "success" });
+                toast({ title: "Removed from playlist", status: "success" });
                 fetchPlaylist();
             }
         } catch (error) {
@@ -169,7 +228,7 @@ const PlaylistDetails = () => {
     };
 
     const handleDeletePlaylist = async () => {
-        if (!window.confirm("Are you sure you want to delete this playlist? The songs will remain in your library.")) return;
+        if (!window.confirm("Delete this playlist? Songs stay in your library — audio files are never deleted.")) return;
 
         try {
             const res = await fetch(`/api/playlists/${playlistID}`, {
@@ -216,7 +275,7 @@ const PlaylistDetails = () => {
                     Back to Playlists
                 </Button>
 
-                <HStack justify="space-between">
+                <HStack justify="space-between" align="flex-start" spacing={4} flexWrap="wrap">
                     <VStack align="start" spacing={1}>
                         <Heading as="h1" size="xl">{playlist.name}</Heading>
                         {!isOwner && playlist.owner_name && (
@@ -226,7 +285,7 @@ const PlaylistDetails = () => {
                         )}
                         <Text color="gray.500">{playlist.songs ? playlist.songs.length : 0} songs</Text>
                     </VStack>
-                    <HStack>
+                    <HStack spacing={2} flexWrap="wrap" justify="flex-end">
                         <Button leftIcon={<FiPlay />} colorScheme="green" onClick={handlePlayAll}>
                             Play All
                         </Button>
@@ -241,6 +300,34 @@ const PlaylistDetails = () => {
                         >
                             Download All
                         </Button>
+                        {selectedCount > 0 && (
+                            <Button
+                                leftIcon={<FiPlusCircle />}
+                                colorScheme="purple"
+                                variant="outline"
+                                onClick={handleAddSelectedToPlaylist}
+                            >
+                                Add to playlist
+                            </Button>
+                        )}
+                        {selectedCount > 0 && (
+                            <Button
+                                leftIcon={<FiDownload />}
+                                colorScheme="blue"
+                                variant="outline"
+                                onClick={handleDownloadSelected}
+                            >
+                                Download {selectedCount} selected
+                            </Button>
+                        )}
+                        <Button
+                            leftIcon={<FiShare />}
+                            colorScheme="purple"
+                            variant="outline"
+                            onClick={() => setShowSeratoExport(true)}
+                        >
+                            Export to Serato
+                        </Button>
                         {isOwner && (
                             <Button leftIcon={<FiUpload />} colorScheme="brand" onClick={handleUploadToPlaylist}>
                                 Add Music
@@ -248,7 +335,7 @@ const PlaylistDetails = () => {
                         )}
                         {isOwner && (
                             <Button leftIcon={<FiTrash2 />} colorScheme="red" variant="outline" onClick={handleDeletePlaylist}>
-                                Delete
+                                Delete Playlist
                             </Button>
                         )}
                     </HStack>
@@ -271,40 +358,27 @@ const PlaylistDetails = () => {
                     </Box>
                 ) : (
                     <Box>
-                        <HStack justify="space-between" mb={3} flexWrap="wrap">
-                            <Text fontSize="sm" color="gray.400">
-                                Showing {(safePage - 1) * perPage + 1}–
-                                {Math.min(safePage * perPage, totalSongs)} of {totalSongs}
-                            </Text>
-                            <HStack>
-                                <Select
-                                    size="sm"
-                                    w="120px"
-                                    value={perPage}
-                                    onChange={(e) => {
-                                        setPerPage(Number(e.target.value));
-                                        setPage(1);
-                                    }}
-                                >
-                                    <option value={30}>30 / page</option>
-                                    <option value={50}>50 / page</option>
-                                    <option value={100}>100 / page</option>
-                                </Select>
-                                <Button size="sm" isDisabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
-                                    Prev
-                                </Button>
-                                <Text fontSize="sm" color="gray.400">
-                                    {safePage} / {maxPage}
-                                </Text>
-                                <Button size="sm" isDisabled={safePage >= maxPage} onClick={() => setPage(safePage + 1)}>
-                                    Next
-                                </Button>
-                            </HStack>
-                        </HStack>
+                        <PlaylistPager
+                            page={safePage}
+                            maxPage={maxPage}
+                            perPage={perPage}
+                            totalSongs={totalSongs}
+                            onPageChange={setPage}
+                            onPerPageChange={(n) => { setPerPage(n); setPage(1); }}
+                            mb={3}
+                        />
                         <Box overflowX="auto">
                             <Table variant="simple" size="sm">
                             <Thead>
                                 <Tr>
+                                    <Th w="40px">
+                                        <Checkbox
+                                            isChecked={allOnPageSelected}
+                                            onChange={toggleSelectAllOnPage}
+                                            colorScheme="blue"
+                                            aria-label="Select all on page"
+                                        />
+                                    </Th>
                                     <Th w="40px"></Th>
                                     <Th w="52px"></Th>
                                     <Th cursor="pointer" onClick={() => handleSort('title')}>
@@ -340,15 +414,39 @@ const PlaylistDetails = () => {
                                             index={(safePage - 1) * perPage + index}
                                             token={token}
                                             handlePlaySong={handlePlaySong}
-                                            handleDeleteSong={handleDeleteSong}
+                                            handleRemoveSong={handleRemoveSong}
+                                            isSelected={!!selectedIds[song.id]}
+                                            onToggleSelect={toggleSelect}
                                         />
                                     ))}
                                 </SortableContext>
                             </Tbody>
                         </Table>
                         </Box>
+                        <PlaylistPager
+                            page={safePage}
+                            maxPage={maxPage}
+                            perPage={perPage}
+                            totalSongs={totalSongs}
+                            onPageChange={setPage}
+                            onPerPageChange={(n) => { setPerPage(n); setPage(1); }}
+                            mt={3}
+                        />
                     </Box>
                 )}
+
+                <SeratoExportDialog
+                    isOpen={showSeratoExport}
+                    onClose={() => setShowSeratoExport(false)}
+                    playlist={playlist}
+                    token={token}
+                />
+                <AddToPlaylistDialog
+                    isOpen={showAddToPlaylist}
+                    onClose={() => setShowAddToPlaylist(false)}
+                    songIds={addSongIds}
+                    onAdded={handlePlaylistAdded}
+                />
             </VStack>
         </Container>
     );

@@ -138,30 +138,6 @@ func (h *LibraryHandler) RateSongHandler(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Song rated successfully"})
 }
 
-// DeleteSongHandler removes a song from the user's library
-func (h *LibraryHandler) DeleteSongHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
-	songIDStr := chi.URLParam(r, "songID")
-	songID, err := strconv.Atoi(songIDStr)
-	if err != nil {
-		http.Error(w, "Invalid song ID", http.StatusBadRequest)
-		return
-	}
-
-	if err := db.DeleteUserSong(h.DB, userID, songID); err != nil {
-		http.Error(w, "Failed to delete song", http.StatusInternalServerError)
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Song deleted successfully"})
-}
-
 // UpdateGenreRequest represents the request body for updating a song's genre
 type UpdateGenreRequest struct {
 	Genre string `json:"genre"`

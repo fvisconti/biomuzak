@@ -70,8 +70,8 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 		// Library and Song routes
 		r.Get("/api/library", libraryHandler.GetLibraryHandler)
 		r.Post("/api/songs/{songID}/rate", libraryHandler.RateSongHandler)
-		r.Delete("/api/songs/{songID}", libraryHandler.DeleteSongHandler)
 		r.Get("/api/songs/{songID}/similar", songHandler.GetSimilarSongsHandler)
+		r.Post("/api/songs/download", songHandler.DownloadSongsHandler)
 		r.Get("/api/songs/{songID}/stream", streamHandler.StreamSongHandler)
 		r.Get("/api/songs/{songID}/download", streamHandler.DownloadSongHandler)
 
@@ -79,15 +79,19 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 		r.Route("/api/playlists", func(r chi.Router) {
 			r.Post("/", playlistHandler.CreatePlaylistHandler)
 			r.Get("/", playlistHandler.GetUserPlaylistsHandler)
+			// Preview which of the caller's playlists already hold the selected songs.
+			r.Post("/membership", playlistHandler.PlaylistMembershipHandler)
 
 			r.Route("/{playlistID}", func(r chi.Router) {
 				r.Get("/", playlistHandler.GetPlaylistHandler)
 				r.Get("/download", playlistHandler.DownloadPlaylistHandler)
+				r.Get("/export/serato", playlistHandler.ExportSeratoCrateHandler)
 				r.Put("/", playlistHandler.UpdatePlaylistHandler)
 				r.Delete("/", playlistHandler.DeletePlaylistHandler)
 
 				// Playlist songs routes
 				r.Post("/songs", playlistHandler.AddSongToPlaylistHandler)
+				r.Post("/songs/batch", playlistHandler.AddSongsToPlaylistHandler)
 				r.Put("/reorder", playlistHandler.ReorderPlaylistSongsHandler)
 				r.Put("/order", playlistHandler.ReorderPlaylistOrderHandler)
 				r.Delete("/songs/{songID}", playlistHandler.RemoveSongFromPlaylistHandler)
