@@ -141,9 +141,10 @@ while read -r SUBDIR; do
     # -v: verbose
     # -z: compress
     # --ignore-existing: skip updating files that exist on receiver
+    # --exclude='._*': never sync AppleDouble resource-fork files (macOS junk)
     # -E: Removed because it causes "unknown option" on non-macOS remotes.
     
-    rsync -e "$RSYNC_SSH" -avz --ignore-existing "$SRC_FULL" "$DST_FULL"
+    rsync -e "$RSYNC_SSH" -avz --ignore-existing --exclude='._*' "$SRC_FULL" "$DST_FULL"
 
 done <<< "$MATCHING_SUBDIRS"
 

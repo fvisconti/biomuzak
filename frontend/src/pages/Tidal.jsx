@@ -7,13 +7,15 @@ import {
     Code, Link as ChakraLink, Flex
 } from '@chakra-ui/react';
 import {
-    FiLink, FiLogOut, FiRefreshCw, FiDownload, FiSettings, FiExternalLink,
+    FiLink, FiLogOut, FiRefreshCw, FiDownload, FiSettings,
     FiMusic, FiDisc, FiList, FiCheck, FiX, FiAlertCircle
 } from 'react-icons/fi';
 import {
-    pairStart, pairStatus, getStatus, saveSettings, disconnect,
+    tidalLogin, pairStartDevice, pairStatusDevice,
+    getStatus, saveSettings, disconnect,
     getLibrary, getAlbum, getPlaylist, startImport, importLink, importStatus
 } from '../api/tidal';
+import { getPublicConfig } from '../api/client';
 
 const QUALITIES = [
     { value: 'low', label: 'Low (128kbps, m4a)' },
@@ -29,14 +31,43 @@ const FILTERS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Pairing card (device flow)
+// Pairing card (authorization code + PKCE redirect flow)
 // ---------------------------------------------------------------------------
 const PairingCard = ({ onConnected }) => {
     const toast = useToast();
-    const [pairing, setPairing] = useState(null);
-    const [pairState, setPairState] = useState('idle'); // idle | pending | authorized | expired
+    const [flow, setFlow] = useState('redirect');
+    const [pairingEnabled, setPairingEnabled] = useState(true);
+    const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const [pairing, setPairing] = useState(null);
     const pollRef = useRef(null);
+    // null = unknown yet; false = server has no Tidal credentials, so
+    // pairing cannot work and the button must not pretend otherwise.
+    const [tidalConfigured, setTidalConfigured] = useState(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        getPublicConfig()
+            .then((c) => {
+                if (cancelled) return;
+                setTidalConfigured(Boolean(c.tidal_configured));
+                setFlow(c.tidal_auth_flow === 'device' ? 'device' : 'redirect');
+                setPairingEnabled(Boolean(c.tidal_pairing_enabled));
+            })
+            .catch(() => { if (!cancelled) setTidalConfigured(null); });
+        return () => { cancelled = true; };
+    }, []);
+
+    // The OAuth redirect lands back on this page with ?connected=1 or ?error=…
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('connected') === '1') {
+            toast({ title: 'Tidal connected', status: 'success', duration: 3000 });
+            onConnected();
+        } else if (params.get('error')) {
+            setError('Tidal login did not complete. Please try again.');
+        }
+    }, [onConnected, toast]);
 
     const stopPolling = useCallback(() => {
         if (pollRef.current) {
@@ -44,40 +75,59 @@ const PairingCard = ({ onConnected }) => {
             pollRef.current = null;
         }
     }, []);
-
     useEffect(() => () => stopPolling(), [stopPolling]);
 
-    const startPairing = async () => {
+    const startLogin = async () => {
         setError('');
-        stopPolling();
+        setBusy(true);
         try {
-            const res = await pairStart();
-            const data = res.data;
-            setPairing(data);
-            setPairState('pending');
-            const interval = Math.max(2, data.interval || 2) * 1000;
+            const res = await tidalLogin();
+            window.location.href = res.data.url;
+        } catch (e) {
+            setError(e.message || 'Failed to start Tidal login');
+            setBusy(false);
+        }
+    };
+
+    const startDevicePairing = async () => {
+        setError('');
+        try {
+            const res = await pairStartDevice();
+            setPairing(res.data);
+            stopPolling();
             pollRef.current = setInterval(async () => {
                 try {
-                    const s = await pairStatus(data.pairId);
+                    const s = await pairStatusDevice(res.data.pairId);
                     const st = s.data.status;
                     if (st === 'authorized') {
                         stopPolling();
-                        setPairState('authorized');
-                        toast({ title: `Connected as ${s.data.tidalUsername}`, status: 'success', duration: 3000 });
+                        toast({
+                            title: `Connected as ${s.data.tidalUsername}`,
+                            status: 'success',
+                            duration: 3000,
+                        });
                         onConnected();
-                    } else if (st === 'expired') {
+                    } else if (st === 'failed') {
                         stopPolling();
-                        setPairState('expired');
-                        setError('Pairing expired. Please try again.');
+                        setPairing(null);
+                        setError(s.data.error || 'Device pairing failed. Please try again.');
                     }
                 } catch (e) {
                     // transient network errors are ignored; keep polling
                 }
-            }, interval);
+            }, 2000);
         } catch (e) {
-            setError(e.message || 'Failed to start pairing');
+            setError(e.message || 'Failed to start Tidal pairing');
         }
     };
+
+    const notConfiguredHint = tidalConfigured === false && (
+        <Text color="red.400" fontSize="sm">
+            Tidal is not configured on the server: set TIDAL_CLIENT_ID,
+            TIDAL_CLIENT_SECRET and TIDAL_REDIRECT_URI in the server .env
+            and restart the backend.
+        </Text>
+    );
 
     return (
         <Box
@@ -94,54 +144,58 @@ const PairingCard = ({ onConnected }) => {
                 </HStack>
                 <Text color="gray.400" fontSize="sm">
                     Link your personal Tidal account to import tracks, albums, and
-                    playlists. You will be asked to confirm on Tidal's website.
+                    playlists. You will sign in on Tidal&apos;s website and confirm access.
                 </Text>
 
-                {pairState === 'idle' && (
-                    <Button colorScheme="blue" onClick={startPairing} leftIcon={<FiLink />}>
+                {flow === 'device' ? (
+                    pairing ? (
+                        <VStack spacing={3} align="stretch">
+                            <Text fontSize="sm" color="gray.300">
+                                Enter this code on{' '}
+                                <ChakraLink color="blue.400" href={pairing.verificationUri} isExternal>
+                                    {pairing.verificationUri}
+                                </ChakraLink>
+                                :
+                            </Text>
+                            <Code fontSize="2xl" p={3} textAlign="center" letterSpacing="widest">
+                                {pairing.userCode}
+                            </Code>
+                            <HStack justify="center" spacing={2}>
+                                <Spinner size="sm" color="blue.400" />
+                                <Text fontSize="sm" color="gray.400">Waiting for confirmation…</Text>
+                            </HStack>
+                        </VStack>
+                    ) : (
+                        <Button
+                            colorScheme="blue"
+                            onClick={startDevicePairing}
+                            leftIcon={<FiLink />}
+                            isDisabled={tidalConfigured === false || !pairingEnabled}
+                        >
+                            Connect Tidal
+                        </Button>
+                    )
+                ) : (
+                    <Button
+                        colorScheme="blue"
+                        onClick={startLogin}
+                        leftIcon={<FiLink />}
+                        isLoading={busy}
+                        isDisabled={tidalConfigured === false || !pairingEnabled}
+                    >
                         Connect Tidal
                     </Button>
                 )}
 
-                {pairState === 'pending' && pairing && (
-                    <VStack spacing={3} align="stretch">
-                        <Text fontSize="sm" color="gray.300">
-                            Enter this code on{' '}
-                            <ChakraLink color="blue.400" href={pairing.verificationUri} isExternal>
-                                {pairing.verificationUri}
-                            </ChakraLink>
-                            :
-                        </Text>
-                        <Code fontSize="2xl" p={3} textAlign="center" letterSpacing="widest">
-                            {pairing.userCode}
-                        </Code>
-                        <HStack justify="center" spacing={3}>
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                leftIcon={<FiExternalLink />}
-                                onClick={() => window.open(pairing.verificationUriComplete, '_blank')}
-                            >
-                                Open Tidal to confirm
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => { stopPolling(); setPairState('idle'); setPairing(null); }}>
-                                Cancel
-                            </Button>
-                        </HStack>
-                        <HStack justify="center" spacing={2}>
-                            <Spinner size="sm" color="blue.400" />
-                            <Text fontSize="sm" color="gray.400">Waiting for confirmation…</Text>
-                        </HStack>
-                    </VStack>
+                {!pairingEnabled && (
+                    <Text color="orange.400" fontSize="sm">
+                        Tidal pairing is disabled on this server: Tidal&apos;s auth
+                        service currently rejects the client credentials available
+                        to self-hosted apps. An operator can re-enable it with
+                        TIDAL_PAIRING_ENABLED once Tidal-side access works again.
+                    </Text>
                 )}
-
-                {pairState === 'authorized' && (
-                    <HStack spacing={2} color="green.400">
-                        <FiCheck />
-                        <Text>Connected successfully.</Text>
-                    </HStack>
-                )}
-
+                {notConfiguredHint}
                 {error && (
                     <HStack spacing={2} color="red.400" fontSize="sm">
                         <FiAlertCircle />

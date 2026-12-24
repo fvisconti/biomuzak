@@ -14,7 +14,7 @@ const Playlists = () => {
     const { isOpen, onOpen, onClose } = useDisclosure();
     const [playlistName, setPlaylistName] = useState('');
     const { playlists, loading, refreshPlaylists } = usePlaylists();
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const toast = useToast();
 
     const cardBg = useColorModeValue('white', 'gray.800');
@@ -146,19 +146,24 @@ const Playlists = () => {
                                         <VStack align="start" spacing={0}>
                                             <Text fontWeight="bold" fontSize="lg">{playlist.name}</Text>
                                             <Text fontSize="sm" color="gray.500">{playlist.song_count || 0} songs</Text>
+                                            {playlist.owner_name && playlist.user_id !== user?.id && (
+                                                <Text fontSize="xs" color="purple.300">Owned by {playlist.owner_name}</Text>
+                                            )}
                                         </VStack>
                                     </HStack>
-                                    <IconButton
-                                        icon={<FiTrash2 />}
-                                        size="sm"
-                                        colorScheme="red"
-                                        variant="ghost"
-                                        aria-label="Delete Playlist"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleDeletePlaylist(playlist.id);
-                                        }}
-                                    />
+                                    {playlist.user_id === user?.id && (
+                                        <IconButton
+                                            icon={<FiTrash2 />}
+                                            size="sm"
+                                            colorScheme="red"
+                                            variant="ghost"
+                                            aria-label="Delete Playlist"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDeletePlaylist(playlist.id);
+                                            }}
+                                        />
+                                    )}
                                 </HStack>
                             </Box>
                         ))}

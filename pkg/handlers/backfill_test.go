@@ -1,22 +1,27 @@
 package handlers_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
 	"go-postgres-example/pkg/auth"
 	"go-postgres-example/pkg/config"
 	"go-postgres-example/pkg/handlers"
+	"go-postgres-example/pkg/metadata"
 	"go-postgres-example/pkg/middleware"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // resetBackfillStore clears the package-level job store so each test starts
@@ -168,6 +173,9 @@ func TestBackfill_AdminGate(t *testing.T) {
 func TestBackfill_JobAccounting(t *testing.T) {
 	resetBackfillStore(t)
 	db, mock, err := sqlmock.New()
+	// Workers run concurrently: expectation order is not deterministic,
+	// so match out of order.
+	mock.MatchExpectationsInOrder(false)
 	if err != nil {
 		t.Fatalf("failed to create mock: %v", err)
 	}
@@ -179,28 +187,15 @@ func TestBackfill_JobAccounting(t *testing.T) {
 	mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
 		WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"file_path"}).AddRow("songs/1.mp3"))
-	// Song 1's valid embedding is saved.
-	mock.ExpectExec(`INSERT INTO song_embeddings`).
-		WithArgs(1, "["+strings.TrimSuffix(strings.Repeat("0.5,", 768), ",")+"]").
-		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
 		WithArgs(2).
 		WillReturnRows(sqlmock.NewRows([]string{"file_path"}).AddRow("songs/2.mp3"))
 
-	// Audio processor: the backfill worker processes songs sequentially (id 1
-	// then id 2), so fail the second call to exercise Done/Failed accounting.
-	var calls atomic.Int32
+	// Audio processor always fails. With concurrent workers a mixed
+	// success/failure outcome is nondeterministic, so fail every call and
+	// assert the accounting (0 done, 2 failed) instead.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, _, err := r.FormFile("file"); err != nil {
-			http.Error(w, "missing file", http.StatusBadRequest)
-			return
-		}
-		if calls.Add(1) == 2 {
-			http.Error(w, "essentia exploded", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"embedding": [`+strings.TrimSuffix(strings.Repeat("0.5,", 768), ",")+`]}`)
+		http.Error(w, "essentia exploded", http.StatusInternalServerError)
 	}))
 	defer server.Close()
 
@@ -219,7 +214,6 @@ func TestBackfill_JobAccounting(t *testing.T) {
 	jobID := start["jobId"]
 	assert.NotEmpty(t, jobID)
 
-	// Poll the status endpoint until the worker finishes (bounded).
 	deadline := time.Now().Add(5 * time.Second)
 	var snap handlers.BackfillJob
 	for time.Now().Before(deadline) {
@@ -227,7 +221,6 @@ func TestBackfill_JobAccounting(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		rr = httptest.NewRecorder()
 		middleware.Authenticator("default-secret")(http.HandlerFunc(h.BackfillStatusHandler)).ServeHTTP(rr, req)
-
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.NoError(t, json.Unmarshal(rr.Body.Bytes(), &snap))
 		if snap.Status != "running" {
@@ -236,11 +229,76 @@ func TestBackfill_JobAccounting(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Song 1 succeeds, song 2 fails at the processor.
+	// Both songs failed at the processor: 0 done, 2 failed.
 	assert.Equal(t, "done", snap.Status)
 	assert.Equal(t, 2, snap.Total)
-	assert.Equal(t, 1, snap.Done)
-	assert.Equal(t, 1, snap.Failed)
+	assert.Equal(t, 0, snap.Done)
+	assert.Equal(t, 2, snap.Failed)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestBackfill_AllSucceed asserts the happy path: every embedding is saved
+// and the job reports 2 done / 0 failed.
+func TestBackfill_AllSucceed(t *testing.T) {
+	resetBackfillStore(t)
+	db, mock, err := sqlmock.New()
+	mock.MatchExpectationsInOrder(false)
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	vec := "[" + strings.TrimSuffix(strings.Repeat("0.5,", 768), ",") + "]"
+	mock.ExpectQuery(`SELECT s.id FROM songs s`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(2))
+	for _, id := range []int{1, 2} {
+		mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
+			WithArgs(id).
+			WillReturnRows(sqlmock.NewRows([]string{"file_path"}).AddRow("songs/" + strconv.Itoa(id) + ".mp3"))
+		mock.ExpectExec(`INSERT INTO song_embeddings`).
+			WithArgs(id, vec).
+			WillReturnResult(sqlmock.NewResult(1, 1))
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding": [`+strings.TrimSuffix(strings.Repeat("0.5,", 768), ",")+`]}`)
+	}))
+	defer server.Close()
+
+	cfg := &config.Config{JWTSecret: "default-secret", AudioProcessorURL: server.URL}
+	h := handlers.NewBackfillHandler(db, cfg, &fakeStreamStorage{data: []byte("ID3fakeaudio")})
+
+	token, _ := auth.GenerateJWT(1, "default-secret")
+	req, _ := http.NewRequest("POST", "/api/admin/embeddings/backfill", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rr := httptest.NewRecorder()
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.StartBackfillHandler)).ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusAccepted, rr.Code)
+
+	var start map[string]string
+	assert.NoError(t, json.Unmarshal(rr.Body.Bytes(), &start))
+	jobID := start["jobId"]
+
+	deadline := time.Now().Add(5 * time.Second)
+	var snap handlers.BackfillJob
+	for time.Now().Before(deadline) {
+		req, _ = http.NewRequest("GET", "/api/admin/embeddings/backfill/status?jobId="+jobID, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr = httptest.NewRecorder()
+		middleware.Authenticator("default-secret")(http.HandlerFunc(h.BackfillStatusHandler)).ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.NoError(t, json.Unmarshal(rr.Body.Bytes(), &snap))
+		if snap.Status != "running" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	assert.Equal(t, "done", snap.Status)
+	assert.Equal(t, 2, snap.Total)
+	assert.Equal(t, 2, snap.Done)
+	assert.Equal(t, 0, snap.Failed)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -348,4 +406,72 @@ func TestBackfill_SingleFlight(t *testing.T) {
 
 	assert.Equal(t, http.StatusConflict, rrSecond.Code)
 	assert.Contains(t, rrSecond.Body.String(), "already running")
+}
+
+// rendezvousProcessor succeeds only when two GenerateEmbeddingForSong calls
+// are in flight at the same time: the first waits (bounded) for a peer.
+type rendezvousProcessor struct {
+	mu      sync.Mutex
+	arrived int
+	gate    chan struct{}
+}
+
+func (p *rendezvousProcessor) ProcessFile(_ string, _, _ int) error { return nil }
+func (p *rendezvousProcessor) ProcessFileDeferredEmbedding(_ string, _, _ int) error {
+	return nil
+}
+func (p *rendezvousProcessor) GenerateEmbeddingForSong(ctx context.Context, _ int) error {
+	p.mu.Lock()
+	p.arrived++
+	if p.arrived == 2 {
+		close(p.gate) // the second worker released the barrier
+	}
+	p.mu.Unlock()
+	select {
+	case <-p.gate:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+		return errors.New("no concurrent embedding worker")
+	}
+}
+
+func TestStartBackfillHandler_RunsEmbeddingsConcurrently(t *testing.T) {
+	handlers.ResetBackfillJobs()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	mock.ExpectQuery("LEFT JOIN song_embeddings").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(2))
+
+	f := &rendezvousProcessor{gate: make(chan struct{})}
+	h := handlers.NewBackfillHandler(db, &config.Config{}, nil)
+	h.ProcessorFactory = func() (metadata.ProcessorAPI, error) { return f, nil }
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/embeddings/backfill", nil)
+	req = req.WithContext(middleware.WithUserIDForTest(context.Background(), 7))
+	rr := httptest.NewRecorder()
+	h.StartBackfillHandler(rr, req)
+	require.Equal(t, http.StatusAccepted, rr.Code)
+
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+
+	for i := 0; i < 100; i++ {
+		sreq := httptest.NewRequest(http.MethodGet, "/api/admin/embeddings/backfill/status?jobId="+body["jobId"], nil)
+		sreq = sreq.WithContext(middleware.WithUserIDForTest(context.Background(), 7))
+		srr := httptest.NewRecorder()
+		h.BackfillStatusHandler(srr, sreq)
+		var st map[string]any
+		if srr.Code == http.StatusOK && json.Unmarshal(srr.Body.Bytes(), &st) == nil {
+			if st["status"] != "running" {
+				require.EqualValues(t, 2, st["done"], "both embeddings must succeed concurrently")
+				require.EqualValues(t, 0, st["failed"])
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("backfill job did not finish")
 }

@@ -1,0 +1,964 @@
+openapi: 3.0.3
+info:
+  title: biomuzak API
+  version: "1.0"
+  description: >-
+    Self-hosted music organizer REST API. The song catalog is global: any
+    authenticated user can list, stream and download any track; the per-user
+    boundary is playlists and ratings. Admin-only routes are gated by the
+    is_admin claim. The Subsonic-compatible surface lives under /rest and
+    follows the OpenSubsonic specification (this document covers /api only).
+servers:
+  - url: https://biomuzak.mangrovia.io
+tags:
+  - name: meta
+  - name: auth
+  - name: library
+  - name: playlists
+  - name: songs
+  - name: upload
+  - name: tidal
+  - name: export
+  - name: admin
+paths:
+  /api/health:
+    get:
+      tags: [meta]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Service is up
+  /api/openapi.yaml:
+    get:
+      tags: [meta]
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.0 spec (YAML)
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /api/docs:
+    get:
+      tags: [meta]
+      summary: Swagger UI for this API
+      security: []
+      responses:
+        "200":
+          description: HTML page
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/config:
+    get:
+      tags: [meta]
+      summary: Public client configuration
+      security: []
+      responses:
+        "200":
+          description: Feature flags for the SPA
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration_enabled:
+                    type: boolean
+                  tidal_configured:
+                    type: boolean
+                  tidal_auth_flow:
+                    type: string
+                    enum: [redirect, device]
+                  tidal_pairing_enabled:
+                    type: boolean
+  /api/auth/register:
+    post:
+      tags: [auth]
+      summary: Register (only while ALLOW_REGISTRATION is on)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        "201":
+          description: User created
+        "403":
+          description: Registration disabled
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Exchange credentials for a JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    $ref: "#/components/schemas/User"
+        "401":
+          description: Bad credentials
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: Current user
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+  /api/search:
+    get:
+      tags: [library]
+      summary: Search the catalog
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Matching songs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Song"
+  /api/library:
+    get:
+      tags: [library]
+      summary: Full catalog (unpaginated)
+      parameters:
+        - name: sort_by
+          in: query
+          schema:
+            type: string
+            enum: [title, artist, album, year, duration]
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: All songs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Song"
+  /api/upload:
+    post:
+      tags: [upload]
+      summary: Upload audio files
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        "200":
+          description: Upload accepted and metadata extraction queued
+        "400":
+          description: Malformed request
+  /api/artwork/{hash}:
+    get:
+      tags: [songs]
+      summary: Embedded cover art by fingerprint hash
+      security: []
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Image bytes
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: No embedded picture
+  /api/songs/{songID}/rate:
+    post:
+      tags: [songs]
+      summary: Set the caller's rating (0 clears)
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: integer
+                  minimum: 0
+                  maximum: 5
+      responses:
+        "200":
+          description: Rating stored
+  /api/songs/{songID}/genre:
+    put:
+      tags: [admin]
+      summary: Update a song's genre (admin)
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [genre]
+              properties:
+                genre:
+                  type: string
+      responses:
+        "200":
+          description: Genre updated
+  /api/songs/{songID}/similar:
+    get:
+      tags: [songs]
+      summary: k-NN similar songs (bounded k)
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+      responses:
+        "200":
+          description: Similar songs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Song"
+        "404":
+          description: No embedding for this song
+  /api/songs/{songID}/stream:
+    get:
+      tags: [songs]
+      summary: Stream audio (Range supported)
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+        - name: token
+          in: query
+          description: JWT for media elements that cannot set headers
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Full body
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Partial body (Range request)
+  /api/songs/{songID}/download:
+    get:
+      tags: [songs]
+      summary: Download the original file
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+        - name: token
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Attachment
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/songs/download:
+    post:
+      tags: [songs]
+      summary: Download selected songs as one zip archive
+      description: >
+        Streams the requested songs as a single zip archive named
+        songs.zip, with entries named "Artist - Title". Songs missing
+        from the catalog are skipped; a selection where no song exists
+        is a 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Zip archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Empty or invalid selection
+        "404":
+          description: None of the selected songs exist
+  /api/playlists:
+    get:
+      tags: [playlists]
+      summary: Caller's playlists
+      responses:
+        "200":
+          description: Playlist list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Playlist"
+    post:
+      tags: [playlists]
+      summary: Create a playlist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+  /api/playlists/membership:
+    post:
+      tags: [playlists]
+      summary: Check which owned playlists already contain selected songs
+      description: >
+        Maps each playlist owned by the caller that contains at least one
+        of the given songs to the song ids it already holds. Used by the
+        add-to-playlist dialog to flag already-present selections.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Membership map keyed by playlist id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  memberships:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: integer
+        "400":
+          description: Empty or invalid selection
+  /api/playlists/{playlistID}:
+    get:
+      tags: [playlists]
+      summary: Playlist with its tracks
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      responses:
+        "200":
+          description: Playlist detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Playlist"
+    put:
+      tags: [playlists]
+      summary: Rename a playlist
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: Renamed
+    delete:
+      tags: [playlists]
+      summary: Delete a playlist
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      responses:
+        "200":
+          description: Deleted
+  /api/playlists/{playlistID}/download:
+    get:
+      tags: [playlists]
+      summary: Playlist as a downloadable archive
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      responses:
+        "200":
+          description: Archive
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/playlists/{playlistID}/export/serato:
+    get:
+      tags: [playlists]
+      summary: Playlist as a Serato portable crate (.crate)
+      description: >
+        Serves the playlist as a Serato .crate file with track paths remapped
+        to the drive given by base (e.g. /Volumes/toblerone/Playlists).
+        Drop the file into <volume root>/_Serato_/Subcrates/ so Serato picks
+        it up when the volume is connected.
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+        - name: base
+          in: query
+          required: true
+          description: Absolute path on the DJ machine where the library root is mirrored
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Crate file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Missing or invalid base path
+        "404":
+          description: Playlist not found
+  /api/playlists/{playlistID}/songs:
+    post:
+      tags: [playlists]
+      summary: Add a song to the playlist
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_id]
+              properties:
+                song_id:
+                  type: integer
+      responses:
+        "200":
+          description: Added
+  /api/playlists/{playlistID}/songs/batch:
+    post:
+      tags: [playlists]
+      summary: Add a selection of songs to the playlist
+      description: >
+        Appends the given songs in one transaction, preserving selection
+        order and deduping repeated ids. Songs already present in the
+        playlist are skipped untouched and counted in skipped. Requires
+        playlist ownership.
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Songs added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  added:
+                    type: integer
+                  skipped:
+                    type: integer
+        "400":
+          description: Empty or invalid selection
+        "404":
+          description: Playlist not found or not owned by the caller
+  /api/playlists/{playlistID}/songs/{songID}:
+    delete:
+      tags: [playlists]
+      summary: Remove a song from the playlist
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+        - $ref: "#/components/parameters/SongID"
+      responses:
+        "200":
+          description: Removed
+  /api/playlists/{playlistID}/reorder:
+    put:
+      tags: [playlists]
+      summary: Reorder playlist tracks
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [song_ids]
+              properties:
+                song_ids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Order stored
+  /api/playlists/{playlistID}/order:
+    put:
+      tags: [playlists]
+      summary: Reorder playlist orderings
+      parameters:
+        - $ref: "#/components/parameters/PlaylistID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Order stored
+  /api/subsonic/token:
+    get:
+      tags: [auth]
+      summary: HMAC token for Subsonic clients (per user)
+      responses:
+        "200":
+          description: Token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+  /api/tidal/callback:
+    get:
+      tags: [tidal]
+      summary: OAuth redirect target (one-time state)
+      security: []
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Back to the SPA
+  /api/tidal/login:
+    post:
+      tags: [tidal]
+      summary: Start the PKCE authorization-code pairing
+      responses:
+        "200":
+          description: Authorization URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+        "503":
+          description: Pairing disabled on this server
+  /api/tidal/pair/start:
+    post:
+      tags: [tidal]
+      summary: Start device-flow pairing
+      responses:
+        "200":
+          description: User code and verification URL
+        "503":
+          description: Pairing disabled on this server
+  /api/tidal/pair/status:
+    get:
+      tags: [tidal]
+      summary: Poll device-flow pairing progress
+      responses:
+        "200":
+          description: Pairing state
+  /api/tidal/status:
+    get:
+      tags: [tidal]
+      summary: Pairing/connection status
+      responses:
+        "200":
+          description: Status
+  /api/tidal/settings:
+    put:
+      tags: [tidal]
+      summary: Update Tidal settings
+      responses:
+        "200":
+          description: Updated
+  /api/tidal/connection:
+    delete:
+      tags: [tidal]
+      summary: Disconnect Tidal credentials
+      responses:
+        "200":
+          description: Disconnected
+  /api/tidal/library/{kind}:
+    get:
+      tags: [tidal]
+      summary: Browse a Tidal library kind
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Library page
+  /api/tidal/albums/{albumID}:
+    get:
+      tags: [tidal]
+      summary: Tidal album detail
+      parameters:
+        - name: albumID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Album with tracks
+  /api/tidal/playlists/{playlistID}:
+    get:
+      tags: [tidal]
+      summary: Tidal playlist detail
+      parameters:
+        - name: playlistID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Playlist with tracks
+  /api/tidal/import:
+    post:
+      tags: [tidal]
+      summary: Import browsed Tidal items
+      responses:
+        "202":
+          description: Import job started
+  /api/tidal/import/link:
+    post:
+      tags: [tidal]
+      summary: Import from a Tidal URL (track/album/playlist)
+      responses:
+        "202":
+          description: Import job started
+  /api/tidal/import/status:
+    get:
+      tags: [tidal]
+      summary: Poll import job progress
+      responses:
+        "200":
+          description: Job state
+  /api/export:
+    post:
+      tags: [export]
+      summary: Start exporting selected songs
+      responses:
+        "202":
+          description: Export job started
+  /api/export/status:
+    get:
+      tags: [export]
+      summary: Poll export job progress
+      parameters:
+        - name: job
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Job state
+  /api/admin/users:
+    get:
+      tags: [admin]
+      summary: List users (admin)
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+    post:
+      tags: [admin]
+      summary: Create a user (admin)
+      responses:
+        "201":
+          description: Created
+  /api/admin/users/{id}:
+    delete:
+      tags: [admin]
+      summary: Delete a user (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Deleted
+  /api/admin/songs/{songID}:
+    delete:
+      tags: [admin]
+      summary: Remove a song from the catalog (admin; audio file untouched)
+      description: >
+        Deletes the song's catalog row for all users (ratings, playlist
+        entries and embeddings cascade). The audio file on disk / in object
+        storage is never deleted physically.
+      parameters:
+        - $ref: "#/components/parameters/SongID"
+      responses:
+        "204":
+          description: Catalog row removed
+        "404":
+          description: Unknown song
+  /api/admin/genres:
+    get:
+      tags: [admin]
+      summary: List genres (admin)
+      responses:
+        "200":
+          description: Genres
+    post:
+      tags: [admin]
+      summary: Create a genre (admin)
+      responses:
+        "201":
+          description: Created
+  /api/admin/genres/{genreID}:
+    delete:
+      tags: [admin]
+      summary: Delete a genre (admin)
+      parameters:
+        - name: genreID
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Deleted
+  /api/admin/embeddings/backfill:
+    post:
+      tags: [admin]
+      summary: Start the embedding backfill (admin)
+      responses:
+        "202":
+          description: Job started
+  /api/admin/embeddings/backfill/status:
+    get:
+      tags: [admin]
+      summary: Backfill progress (admin)
+      responses:
+        "200":
+          description: Job state
+  /api/admin/import-folder:
+    post:
+      tags: [admin]
+      summary: Import a filesystem folder (admin)
+      responses:
+        "202":
+          description: Import started
+  /api/admin/import-folder/status:
+    get:
+      tags: [admin]
+      summary: Folder import progress (admin)
+      responses:
+        "200":
+          description: Job state
+  /api/admin/import-folder/active:
+    get:
+      tags: [admin]
+      summary: Active folder imports (admin)
+      responses:
+        "200":
+          description: Active imports
+  /api/admin/import-folder/cancel:
+    post:
+      tags: [admin]
+      summary: Cancel folder imports (admin)
+      responses:
+        "200":
+          description: Cancelled
+components:
+  parameters:
+    SongID:
+      name: songID
+      in: path
+      required: true
+      schema:
+        type: integer
+    PlaylistID:
+      name: playlistID
+      in: path
+      required: true
+      schema:
+        type: integer
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        is_admin:
+          type: boolean
+    Song:
+      type: object
+      properties:
+        id:
+          type: integer
+        fingerprint_hash:
+          type: string
+        title:
+          type: string
+        artist:
+          type: string
+        album:
+          type: string
+        year:
+          type: integer
+        genre:
+          type: string
+        duration:
+          type: integer
+        bitrate:
+          type: integer
+        file_size:
+          type: integer
+        last_modified:
+          type: string
+          format: date-time
+        rating:
+          type: integer
+    Playlist:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        song_count:
+          type: integer
+        songs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Song"
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: {}

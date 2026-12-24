@@ -48,14 +48,54 @@ func (h *LibraryHandler) GetLibraryHandler(w http.ResponseWriter, r *http.Reques
 	}
 	sortBy := queryParams.Get("sort_by")
 
-	songs, err := db.GetSongsByUserID(h.DB, userID, filters, sortBy)
+	// Server-side pagination: page/per_page default to the first 100 rows.
+	// per_page is clamped so the endpoint cannot be turned into a full dump.
+	perPage := 100
+	if v := queryParams.Get("per_page"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			perPage = n
+		}
+	}
+	if perPage > 500 {
+		perPage = 500
+	}
+	page := 1
+	if v := queryParams.Get("page"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			page = n
+		}
+	}
+	offset := (page - 1) * perPage
+
+	sortDir := queryParams.Get("sort_dir")
+	if sortDir != "asc" && sortDir != "desc" {
+		sortDir = "asc"
+	}
+	songs, total, err := db.GetSongsByUserIDPaged(h.DB, userID, filters, sortBy, sortDir, perPage, offset)
+	if err == nil {
+		// Degrade gracefully: a failed playlist lookup costs the badge, not the page.
+		if names, nerr := db.GetSongPlaylistNames(r.Context(), h.DB); nerr == nil {
+			for i := range songs {
+				songs[i].Playlists = names[songs[i].ID]
+			}
+		} else {
+			log.Printf("library: playlist names unavailable: %v", nerr)
+		}
+	}
 	if err != nil {
 		http.Error(w, "Failed to get songs from database", http.StatusInternalServerError)
 		return
 	}
 
+	totalPages := (total + perPage - 1) / perPage
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(songs)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"songs":       songs,
+		"total":       total,
+		"page":        page,
+		"per_page":    perPage,
+		"total_pages": totalPages,
+	})
 }
 
 // RateSongRequest represents the request body for rating a song
@@ -96,30 +136,6 @@ func (h *LibraryHandler) RateSongHandler(w http.ResponseWriter, r *http.Request)
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Song rated successfully"})
-}
-
-// DeleteSongHandler removes a song from the user's library
-func (h *LibraryHandler) DeleteSongHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
-	songIDStr := chi.URLParam(r, "songID")
-	songID, err := strconv.Atoi(songIDStr)
-	if err != nil {
-		http.Error(w, "Invalid song ID", http.StatusBadRequest)
-		return
-	}
-
-	if err := db.DeleteUserSong(h.DB, userID, songID); err != nil {
-		http.Error(w, "Failed to delete song", http.StatusInternalServerError)
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"message": "Song deleted successfully"})
 }
 
 // UpdateGenreRequest represents the request body for updating a song's genre

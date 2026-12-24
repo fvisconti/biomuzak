@@ -175,3 +175,47 @@ class TestProcessAudioEndpoint:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_predictor_calls_are_serialized():
+    """One uvicorn worker process serves concurrent requests; the shared
+    Essentia predictor is not thread-safe, so calls must be serialized by the
+    inference lock (max one in-flight prediction at a time)."""
+    import threading
+    import time
+
+    state = {"active": 0, "max": 0}
+    lock = threading.Lock()
+
+    def predict(_audio):
+        with lock:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+        time.sleep(0.05)
+        with lock:
+            state["active"] -= 1
+        return np.zeros((1, 1, 1, 768))
+
+    mock_model = Mock(side_effect=predict)
+    mock_loader = Mock(return_value=np.zeros(1600))
+
+    results = []
+    errors = []
+
+    def call():
+        try:
+            results.append(appmod.make_embedding("x"))
+        except Exception as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+
+    with patch("audio_processor.main.es.TensorflowPredictMAEST", return_value=mock_model), \
+            patch("audio_processor.main.es.MonoLoader", return_value=mock_loader):
+        threads = [threading.Thread(target=call) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    assert not errors
+    assert len(results) == 2
+    assert state["max"] == 1, "concurrent predictor calls must be serialized"

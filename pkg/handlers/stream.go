@@ -34,6 +34,13 @@ func (h *StreamHandler) StreamSongHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	// Media responses are written at the client's pace: clear the
+	// server-wide per-connection write deadline (10m) so tracks longer
+	// than that are not cut off mid-audio while streaming. Slowloris
+	// remains bounded by ReadHeaderTimeout/ReadTimeout on the server.
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 
 	songIDStr := chi.URLParam(r, "songID")
 	songID, err := strconv.Atoi(songIDStr)
@@ -72,6 +79,13 @@ func (h *StreamHandler) StreamSongHandler(w http.ResponseWriter, r *http.Request
 
 // DownloadSongHandler downloads a song file
 func (h *StreamHandler) DownloadSongHandler(w http.ResponseWriter, r *http.Request) {
+	// Media responses are written at the client's pace: clear the
+	// server-wide per-connection write deadline (10m) so tracks longer
+	// than that are not cut off mid-audio while streaming. Slowloris
+	// remains bounded by ReadHeaderTimeout/ReadTimeout on the server.
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 	if _, ok := middleware.GetUserIDFromContext(r.Context()); !ok {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return

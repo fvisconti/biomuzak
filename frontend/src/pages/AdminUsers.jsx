@@ -1,21 +1,28 @@
 import React, {useEffect, useState} from 'react';
-import { Box, Button, Table, Thead, Tbody, Tr, Th, Td, TableContainer, Heading, Spinner } from '@chakra-ui/react';
-import axios from 'axios';
+import { Box, Button, Table, Thead, Tbody, Tr, Th, Td, TableContainer, Heading, Spinner, useToast } from '@chakra-ui/react';
 import { useAuth } from '../context/AuthContext';
+import { getAdminUsers, deleteAdminUser } from '../api/client';
 
 const AdminUsers = () => {
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(null);
+  const toast = useToast();
 
   useEffect(() => {
     const fetchUsers = async () => {
       try {
-        const res = await axios.get('/api/admin/users');
-        setUsers(res.data || []);
+        const data = await getAdminUsers();
+        setUsers(data || []);
       } catch (err) {
         console.error('Failed fetching users', err);
+        toast({
+          title: 'Failed to load users',
+          status: 'error',
+          duration: 4000,
+          isClosable: true,
+        });
       } finally {
         setLoading(false);
       }
@@ -27,11 +34,16 @@ const AdminUsers = () => {
     if (!window.confirm('Delete user #' + id + '?')) return;
     setDeleting(id);
     try {
-      await axios.delete(`/api/admin/users/${id}`);
+      await deleteAdminUser(id);
       setUsers(prev => prev.filter(u => u.id !== id));
     } catch (err) {
       console.error('Failed to delete user', err);
-      alert('Failed to delete user');
+      toast({
+        title: 'Failed to delete user',
+        status: 'error',
+        duration: 4000,
+        isClosable: true,
+      });
     } finally {
       setDeleting(null);
     }

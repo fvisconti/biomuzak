@@ -44,7 +44,6 @@ func (h *PlaylistHandler) CreatePlaylistHandler(w http.ResponseWriter, r *http.R
 		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
 		return
 	}
-
 	var req CreatePlaylistRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -69,13 +68,7 @@ func (h *PlaylistHandler) CreatePlaylistHandler(w http.ResponseWriter, r *http.R
 
 // GetUserPlaylistsHandler handles fetching all playlists for the authenticated user.
 func (h *PlaylistHandler) GetUserPlaylistsHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
-	playlists, err := db.GetUserPlaylists(h.DB, userID)
+	playlists, err := db.GetAllPlaylists(h.DB)
 	if err != nil {
 		http.Error(w, "Failed to get playlists", http.StatusInternalServerError)
 		return
@@ -87,12 +80,6 @@ func (h *PlaylistHandler) GetUserPlaylistsHandler(w http.ResponseWriter, r *http
 
 // GetPlaylistHandler handles fetching a single playlist with its songs.
 func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
-		return
-	}
-
 	playlistIDStr := chi.URLParam(r, "playlistID")
 	playlistID, err := strconv.Atoi(playlistIDStr)
 	if err != nil {
@@ -100,7 +87,7 @@ func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
+	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -128,6 +115,7 @@ func (h *PlaylistHandler) GetPlaylistHandler(w http.ResponseWriter, r *http.Requ
 		CreatedAt: playlist.CreatedAt,
 		UpdatedAt: playlist.UpdatedAt,
 		SortKey:   playlist.SortKey,
+		OwnerName: playlist.OwnerName,
 		Songs:     songs,
 	}
 
@@ -243,7 +231,7 @@ func (h *PlaylistHandler) AddSongToPlaylistHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -274,6 +262,130 @@ func (h *PlaylistHandler) AddSongToPlaylistHandler(w http.ResponseWriter, r *htt
 	json.NewEncoder(w).Encode(map[string]string{"message": "Song added to playlist successfully"})
 }
 
+// AddSongsToPlaylistRequest is the body for POST /api/playlists/{id}/songs/batch.
+type AddSongsToPlaylistRequest struct {
+	SongIDs []int `json:"song_ids"`
+}
+
+// AddSongsToPlaylistHandler appends a selection of songs to an owned
+// playlist in one request (and one transaction), preserving selection order
+// and deduping repeated ids. Ownership guard matches single-song add.
+func (h *PlaylistHandler) AddSongsToPlaylistHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
+		return
+	}
+
+	playlistIDStr := chi.URLParam(r, "playlistID")
+	playlistID, err := strconv.Atoi(playlistIDStr)
+	if err != nil {
+		http.Error(w, "Invalid playlist ID", http.StatusBadRequest)
+		return
+	}
+
+	var req AddSongsToPlaylistRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	// Validate and dedupe before any DB work: empty or invalid selections
+	// never touch the database. Selection order is preserved.
+	seen := make(map[int]bool, len(req.SongIDs))
+	songIDs := make([]int, 0, len(req.SongIDs))
+	for _, id := range req.SongIDs {
+		if id <= 0 {
+			http.Error(w, "Invalid song ID", http.StatusBadRequest)
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		songIDs = append(songIDs, id)
+	}
+	if len(songIDs) == 0 {
+		http.Error(w, "No songs selected", http.StatusBadRequest)
+		return
+	}
+
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			http.Error(w, "Playlist not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "Failed to verify playlist", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	added, skipped, err := db.AddSongsToPlaylist(h.DB, playlistID, songIDs)
+	if err != nil {
+		log.Printf("playlist %d batch add: %v", playlistID, err)
+		http.Error(w, "Failed to add songs to playlist", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"message": "Songs added to playlist successfully",
+		"added":   added,
+		"skipped": skipped,
+	})
+}
+
+// PlaylistMembershipRequest is the body for POST /api/playlists/membership.
+type PlaylistMembershipRequest struct {
+	SongIDs []int `json:"song_ids"`
+}
+
+// PlaylistMembershipHandler reports which of the caller's own playlists
+// already contain any of the selected songs, so the client can flag
+// already-present selections before adding them.
+func (h *PlaylistHandler) PlaylistMembershipHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		http.Error(w, "Failed to get user ID from context", http.StatusInternalServerError)
+		return
+	}
+
+	var req PlaylistMembershipRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	seen := make(map[int]bool, len(req.SongIDs))
+	songIDs := make([]int, 0, len(req.SongIDs))
+	for _, id := range req.SongIDs {
+		if id <= 0 {
+			http.Error(w, "Invalid song ID", http.StatusBadRequest)
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		songIDs = append(songIDs, id)
+	}
+	if len(songIDs) == 0 {
+		http.Error(w, "No songs selected", http.StatusBadRequest)
+		return
+	}
+
+	memberships, err := db.PlaylistsContainingSongs(h.DB, userID, songIDs)
+	if err != nil {
+		log.Printf("playlist membership: %v", err)
+		http.Error(w, "Failed to load playlist membership", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"memberships": memberships})
+}
+
 // RemoveSongFromPlaylistHandler handles removing a song from a playlist.
 func (h *PlaylistHandler) RemoveSongFromPlaylistHandler(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
@@ -289,7 +401,7 @@ func (h *PlaylistHandler) RemoveSongFromPlaylistHandler(w http.ResponseWriter, r
 		return
 	}
 
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -344,7 +456,7 @@ func (h *PlaylistHandler) ReorderPlaylistSongsHandler(w http.ResponseWriter, r *
 	}
 
 	// Verify ownership first
-	_, err = db.GetPlaylistByID(h.DB, userID, playlistID)
+	_, err = db.GetOwnedPlaylistByID(h.DB, userID, playlistID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
@@ -399,7 +511,7 @@ func (h *PlaylistHandler) ReorderPlaylistOrderHandler(w http.ResponseWriter, r *
 	}
 
 	// Verify ownership first
-	if _, err := db.GetPlaylistByID(h.DB, userID, playlistID); err != nil {
+	if _, err := db.GetOwnedPlaylistByID(h.DB, userID, playlistID); err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "Playlist not found", http.StatusNotFound)
 		} else {
@@ -424,12 +536,6 @@ func (h *PlaylistHandler) ReorderPlaylistOrderHandler(w http.ResponseWriter, r *
 
 // DownloadPlaylistHandler zips and serves the songs in a playlist
 func (h *PlaylistHandler) DownloadPlaylistHandler(w http.ResponseWriter, r *http.Request) {
-	userID, ok := middleware.GetUserIDFromContext(r.Context())
-	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
 	playlistIDStr := chi.URLParam(r, "playlistID")
 	playlistID, err := strconv.Atoi(playlistIDStr)
 	if err != nil {
@@ -437,7 +543,7 @@ func (h *PlaylistHandler) DownloadPlaylistHandler(w http.ResponseWriter, r *http
 		return
 	}
 
-	playlist, err := db.GetPlaylistByID(h.DB, userID, playlistID)
+	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil {
 		http.Error(w, "Playlist not found", http.StatusNotFound)
 		return
@@ -463,9 +569,10 @@ func (h *PlaylistHandler) DownloadPlaylistHandler(w http.ResponseWriter, r *http
 			continue
 		}
 
-		// Create file in zip
+		// Create file in zip — Store, not Deflate: audio is already
+		// compressed, so compression burns CPU for ~0% size gain.
 		filename := fmt.Sprintf("%s - %s%s", song.Artist, song.Title, filepath.Ext(song.FilePath))
-		f, err := zw.Create(filename)
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: filename, Method: zip.Store})
 		if err != nil {
 			log.Printf("Failed to create zip entry for song %d: %v", song.ID, err)
 			fileStream.Close()

@@ -1,18 +1,23 @@
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import Login from './pages/Login';
-import Register from './pages/Register';
-import Upload from './pages/Upload';
-import Playlists from './pages/Playlists';
-import PlaylistDetails from './pages/PlaylistDetails';
-import Library from './pages/Library';
-import Tidal from './pages/Tidal';
-import AdminUsers from './pages/AdminUsers';
+import { Spinner, Center } from '@chakra-ui/react';
 import MainLayout from './components/Layout/MainLayout';
+import ErrorBoundary from './components/ErrorBoundary';
+
+// Route-level code splitting: pages load on navigation instead of all in one
+// 793 KB chunk before first paint.
+const Login = lazy(() => import('./pages/Login'));
+const Register = lazy(() => import('./pages/Register'));
+const Upload = lazy(() => import('./pages/Upload'));
+const Playlists = lazy(() => import('./pages/Playlists'));
+const PlaylistDetails = lazy(() => import('./pages/PlaylistDetails'));
+const Library = lazy(() => import('./pages/Library'));
+const Tidal = lazy(() => import('./pages/Tidal'));
+const AdminUsers = lazy(() => import('./pages/AdminUsers'));
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PlayerProvider } from './context/PlayerContext';
 import { DragProvider } from './context/DragContext';
 import { PlaylistProvider } from './context/PlaylistContext';
-import PlayerBar from './components/Layout/PlayerBar';
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
@@ -36,6 +41,8 @@ const App = () => {
         <PlayerProvider>
           <DragProvider>
             <Router>
+              <ErrorBoundary>
+              <Suspense fallback={<Center h="100vh"><Spinner size="xl" /></Center>}>
               <Routes>
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
@@ -95,7 +102,8 @@ const App = () => {
                   </ProtectedRoute>
                 } />
               </Routes>
-              <PlayerBar />
+              </Suspense>
+              </ErrorBoundary>
             </Router>
           </DragProvider>
         </PlayerProvider>

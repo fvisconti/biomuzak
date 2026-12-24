@@ -42,11 +42,19 @@ backend to store in Postgres.
   `/models/discogs-maest-10s-pw-2.pb`). Never download at request time.
 - Essentia is a heavy native dependency (FFmpeg, FFTW, Chromaprint). The
   Dockerfile installs system libs (`libfftw3-dev`, `libavcodec-dev`, etc.)
-  before `poetry install`. Do not remove these without verifying the build.
+  before `uv sync`. Do not remove these without verifying the build.
 - Essentia is **not thread-safe** for concurrent predictor calls on the same
-  audio buffer. The current single-request-at-a-time model is fine; if
-  concurrency is added, serialize inference or build a fresh predictor per
-  worker.
+  audio buffer. The service runs one uvicorn worker process (`--workers 1`)
+  with one cached predictor and serializes inference calls through
+  `_inference_lock` in `main.py`; keep that lock if you touch the
+  concurrency model or add a second worker.
+- Embeddings run on the GPU in the container: the image is based on
+  `nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04` (the bundled TensorFlow
+  2.5 build needs CUDA 11.x + cuDNN 8), compose reserves the GPU
+  (`gpus: all`), and `TF_FORCE_GPU_ALLOW_GROWTH=true` keeps VRAM to what the
+  model actually needs instead of grabbing the whole card. Do not set
+  `batchSize=-1` on `TensorflowPredictMAEST`: this MAEST graph has a fixed
+  batch-1 reshape and fails with it.
 
 ## FastAPI rules
 
@@ -70,12 +78,18 @@ backend to store in Postgres.
 - Use `fastapi.testclient.TestClient` for endpoint tests.
 - Assert on the **shape and norm** of the embedding (768 floats, unit L2
   norm), not on exact values.
-- Run with `pytest` from the `audio-processor/` directory.
+- Run with `uv run pytest` from the `audio-processor/` directory.
 
 ## Dependencies
 
-- Managed by `pyproject.toml` (Poetry). Python `>=3.11,<3.12`.
+- Managed by `pyproject.toml` (PEP 621) with a committed `uv.lock`; tooling
+  is [uv](https://docs.astral.sh/uv/). Python `>=3.11,<3.12`.
 - Do not add a dependency without a recorded reason. The current set is
-  minimal: `fastapi`, `uvicorn`, `python-multipart`, `numpy`, `essentia`.
+  minimal: `fastapi`, `uvicorn`, `python-multipart`, `numpy`,
+  `essentia-tensorflow`. The essentia dependency must remain the **TF-enabled
+  build**: the plain `essentia` PyPI wheels ship without TensorFlow bindings,
+  so `es.TensorflowPredictMAEST` does not exist there and every embedding
+  fails at runtime. Unit tests mock essentia and cannot catch this — verify
+  with a real upload.
 - Dev deps: `pytest`, `httpx`, `pytest-asyncio`, `ruff`.
-- Lint with `ruff` (configured in `pyproject.toml`).
+- Lint with `ruff` via `uv run ruff check`.

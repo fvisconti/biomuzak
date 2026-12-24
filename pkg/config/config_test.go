@@ -122,3 +122,52 @@ func TestMinIOCredentialsHaveNoDefaults(t *testing.T) {
 		})
 	}
 }
+
+// TestMaxArchiveSongs covers how MAX_ARCHIVE_SONGS is resolved by New().
+//
+// Objective: the selection-download cap defaults to DefaultMaxArchiveSongs;
+// a valid env value is honoured; invalid/empty falls back to the default.
+func TestMaxArchiveSongs(t *testing.T) {
+	tests := []struct {
+		name     string
+		envVal   string
+		expected int
+	}{
+		{"empty string falls back to default", "", DefaultMaxArchiveSongs},
+		{"valid integer from env", "50", 50},
+		{"non-numeric falls back to default", "lots", DefaultMaxArchiveSongs},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MAX_ARCHIVE_SONGS", tt.envVal)
+			cfg := New()
+			if cfg.MaxArchiveSongs != tt.expected {
+				t.Errorf("MaxArchiveSongs = %d, want %d (env=%q)",
+					cfg.MaxArchiveSongs, tt.expected, tt.envVal)
+			}
+		})
+	}
+}
+
+// TestDownloadPrefetch covers how DOWNLOAD_PREFETCH is resolved by New().
+func TestDownloadPrefetch(t *testing.T) {
+	tests := []struct {
+		name     string
+		envVal   string
+		expected int
+	}{
+		{"empty string falls back to default", "", DefaultDownloadPrefetch},
+		{"valid integer from env", "4", 4},
+		{"non-numeric falls back to default", "many", DefaultDownloadPrefetch},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DOWNLOAD_PREFETCH", tt.envVal)
+			cfg := New()
+			if cfg.DownloadPrefetch != tt.expected {
+				t.Errorf("DownloadPrefetch = %d, want %d (env=%q)",
+					cfg.DownloadPrefetch, tt.expected, tt.envVal)
+			}
+		})
+	}
+}

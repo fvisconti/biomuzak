@@ -1,6 +1,7 @@
 import React from 'react';
 import { Flex, IconButton, Input, InputGroup, InputLeftElement, Avatar, Text, useColorMode, Menu, MenuButton, MenuList, MenuItem, useColorModeValue } from '@chakra-ui/react';
-import { FiSearch, FiSun, FiMoon, FiBell, FiUser } from 'react-icons/fi';
+import { FiSearch, FiSun, FiMoon, FiUser } from 'react-icons/fi';
+import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 const TopBar = () => {
@@ -58,12 +59,8 @@ const TopBar = () => {
                     aria-label="Toggle theme"
                     color="gray.400"
                 />
-                <IconButton
-                    icon={<FiBell />}
-                    variant="ghost"
-                    aria-label="Notifications"
-                    color="gray.400"
-                />
+                {/* The notifications bell was a dead placeholder (no menu, no
+                    handler) — removed rather than left as a dead click. */}
 
                 <Menu>
                     <MenuButton>
@@ -73,8 +70,19 @@ const TopBar = () => {
                         </Flex>
                     </MenuButton>
                     <MenuList bg={menuBg} borderColor={borderColor}>
-                        <MenuItem bg={menuBg} _hover={{ bg: menuHoverBg }}>Profile</MenuItem>
-                        <MenuItem bg={menuBg} _hover={{ bg: menuHoverBg }}>Settings</MenuItem>
+                        {/* The account menu previously carried Profile/Settings
+                            stubs with no handlers — dead clicks. Only real
+                            destinations live here now. */}
+                        {user?.is_admin && (
+                            <MenuItem
+                                as={RouterLink}
+                                to="/admin/users"
+                                bg={menuBg}
+                                _hover={{ bg: menuHoverBg }}
+                            >
+                                Admin Users
+                            </MenuItem>
+                        )}
                         <MenuItem bg={menuBg} _hover={{ bg: menuHoverBg }} onClick={logout}>Logout</MenuItem>
                     </MenuList>
                 </Menu>

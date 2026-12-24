@@ -7,9 +7,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-musicpass}
       POSTGRES_DB: ${POSTGRES_DB:-musicdb}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Loopback only: the backend reaches Postgres over the compose
+      # network; the host mapping is for local psql/debugging.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # pg18+ images require the /var/lib/postgresql mount (data lands in a
+      # major-version subdirectory); the legacy /var/lib/postgresql/data
+      # mount is rejected at startup.
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-musicuser} -d ${POSTGRES_DB:-musicdb}" ]
       interval: 10s
@@ -26,10 +31,27 @@ services:
     container_name: biomuzak_audio_processor
     environment:
       - MAEST_MODEL_PATH=${MAEST_MODEL_PATH:-/models/discogs-maest-10s-pw-2.pb}
+      # Silence TF's GPU-probe log spam at import.
+      - TF_CPP_MIN_LOG_LEVEL=2
+      # Allocate GPU memory on demand: reserve only what MAEST needs, not the
+      # whole 24 GB card.
+      - TF_FORCE_GPU_ALLOW_GROWTH=true
+      # GPU does MAEST inference in one worker process; a small TF/OMP thread
+      # pool + low cgroup CPU quota keep its CPU footprint tiny so the rest of
+      # the dev host stays responsive.
+      - TF_NUM_INTRAOP_THREADS=${AUDIO_PROCESSOR_THREADS:-2}
+      - OMP_NUM_THREADS=${AUDIO_PROCESSOR_THREADS:-2}
+    # Expose the NVIDIA GPU to the container (nvidia-container-runtime).
+    gpus: all
+    # Only decode/spectrogram/API run on CPU now; keep it to ~2 cores.
+    cpus: ${AUDIO_PROCESSOR_CPUS:-2}
     ports:
-      - "${AUDIO_PROCESSOR_PORT:-8000}:8000"
+      - "127.0.0.1:${AUDIO_PROCESSOR_PORT:-8000}:8000"
     healthcheck:
-      test: [ "CMD-SHELL", "curl -fsS http://localhost:8000/ >/dev/null || exit 1" ]
+      # TCP liveness instead of an HTTP request: MAEST inference can keep the
+      # single worker busy for seconds; the listening socket still accepts
+      # connections, so batch work no longer marks the container unhealthy.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -43,7 +65,7 @@ services:
       dockerfile: Dockerfile
     container_name: biomuzak_backend
     ports:
-      - "${BACKEND_PORT:-8080}:8080"
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,20 +86,39 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@local}
-      # MinIO Configuration
+      # MinIO Configuration (only used when STORAGE_BACKEND=minio)
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER}
       - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD}
       - MINIO_BUCKET=${MINIO_BUCKET}
       - MINIO_USE_SSL=false
+      # Storage backend: "filesystem" serves the library straight from disk
+      # (references in place, no copies); "minio" uses the object store.
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-minio}
+      - STORAGE_ROOT=${STORAGE_ROOT:-}
+      - STORAGE_UPLOAD_DIR=${STORAGE_UPLOAD_DIR:-}
       # Tidal Integration (optional; leave blank to disable)
       - TIDAL_CLIENT_ID=${TIDAL_CLIENT_ID:-}
       - TIDAL_CLIENT_SECRET=${TIDAL_CLIENT_SECRET:-}
-      # Similar-songs / export tuning (defaults match pkg/config)
+      - TIDAL_REDIRECT_URI=${TIDAL_REDIRECT_URI:-}
+      - TIDAL_SCOPES=${TIDAL_SCOPES:-search.read}
+      - TIDAL_AUTH_FLOW=${TIDAL_AUTH_FLOW:-redirect}
+      - TIDAL_PAIRING_ENABLED=${TIDAL_PAIRING_ENABLED:-false}
+      - SUBSONIC_AUTH_CACHE_TTL=${SUBSONIC_AUTH_CACHE_TTL:-300}
+      - TIDAL_DEVICE_CLIENT_ID=${TIDAL_DEVICE_CLIENT_ID:-}
+      - TIDAL_DEVICE_CLIENT_SECRET=${TIDAL_DEVICE_CLIENT_SECRET:-}
+      # Similar-songs / export / download tuning (defaults match pkg/config)
       - SIMILAR_SONGS_LIMIT=${SIMILAR_SONGS_LIMIT:-3}
       - EXPORT_CONCURRENCY=${EXPORT_CONCURRENCY:-4}
+      - MAX_ARCHIVE_SONGS=${MAX_ARCHIVE_SONGS:-200}
+      - DOWNLOAD_PREFETCH=${DOWNLOAD_PREFETCH:-2}
     volumes:
       - upload_data:/root/uploads
+      # The music tree: folder imports read it, and with the filesystem
+      # storage backend browser uploads write to STORAGE_UPLOAD_DIR inside
+      # it. Host and container paths match by default; override via
+      # MUSIC_ROOT_HOST / MUSIC_ROOT_CONTAINER in .env.
+      - ${MUSIC_ROOT_HOST:-/bigd}:${MUSIC_ROOT_CONTAINER:-/bigd}
     healthcheck:
       test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/api/health" ]
       interval: 30s
@@ -93,11 +134,11 @@ services:
       dockerfile: Dockerfile
     container_name: biomuzak_frontend
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
     depends_on:
       - backend
     healthcheck:
-      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/" ]
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:80/" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -107,9 +148,12 @@ services:
   minio:
     image: minio/minio
     container_name: biomuzak_minio
+    profiles: [minio]
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      # Loopback only: object storage must not be publicly reachable with
+      # the bootstrap credentials; the backend uses minio:9000 internally.
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - ${MINIO_DATA_DIR:-./minio_data}:/data
     environment:
@@ -126,6 +170,7 @@ services:
 
   createbuckets:
     image: minio/mc
+    profiles: [minio]
     depends_on:
       minio:
         condition: service_healthy

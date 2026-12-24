@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"go-postgres-example/pkg/apidocs"
 	"go-postgres-example/pkg/handlers"
 	"go-postgres-example/pkg/middleware"
 	"go-postgres-example/pkg/subsonic"
@@ -13,7 +14,7 @@ import (
 )
 
 // New creates a new chi router and sets up the routes
-func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandler, libraryHandler *handlers.LibraryHandler, playlistHandler *handlers.PlaylistHandler, songHandler *handlers.SongHandler, streamHandler *handlers.StreamHandler, subsonicHandler *subsonic.Handler, tidalHandler *handlers.TidalHandler, exportHandler *handlers.ExportHandler, backfillHandler *handlers.BackfillHandler, genreHandler *handlers.GenreHandler, corsAllowedOrigins string) *chi.Mux {
+func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandler, libraryHandler *handlers.LibraryHandler, playlistHandler *handlers.PlaylistHandler, songHandler *handlers.SongHandler, streamHandler *handlers.StreamHandler, subsonicHandler *subsonic.Handler, tidalHandler *handlers.TidalHandler, exportHandler *handlers.ExportHandler, backfillHandler *handlers.BackfillHandler, genreHandler *handlers.GenreHandler, importFolderHandler *handlers.ImportFolderHandler, artworkHandler *handlers.ArtworkHandler, corsAllowedOrigins string) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Enable CORS for cross-origin requests from the frontend
@@ -33,8 +34,17 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 	r.Post("/api/auth/register", authHandler.Register)
 	r.Post("/api/auth/login", authHandler.Login)
 	r.Get("/api/config", authHandler.PublicConfig)
+	// Embedded cover art, keyed by fingerprint hash (unguessable capability;
+	// <img> tags cannot send bearer tokens).
+	r.Get("/api/artwork/{hash}", artworkHandler.ArtworkHandler)
+	r.Get("/api/openapi.yaml", apidocs.SpecHandler)
+	r.Get("/api/docs", apidocs.DocsHandler)
 
 	// Protected routes
+	// Tidal OAuth redirect target: unauthenticated (the browser arrives
+	// from Tidal); identity comes from the one-time PKCE cookie.
+	r.Get("/api/tidal/callback", tidalHandler.TidalCallbackHandler)
+
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.Authenticator(authHandler.Cfg.JWTSecret))
 
@@ -60,8 +70,8 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 		// Library and Song routes
 		r.Get("/api/library", libraryHandler.GetLibraryHandler)
 		r.Post("/api/songs/{songID}/rate", libraryHandler.RateSongHandler)
-		r.Delete("/api/songs/{songID}", libraryHandler.DeleteSongHandler)
 		r.Get("/api/songs/{songID}/similar", songHandler.GetSimilarSongsHandler)
+		r.Post("/api/songs/download", songHandler.DownloadSongsHandler)
 		r.Get("/api/songs/{songID}/stream", streamHandler.StreamSongHandler)
 		r.Get("/api/songs/{songID}/download", streamHandler.DownloadSongHandler)
 
@@ -69,15 +79,19 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 		r.Route("/api/playlists", func(r chi.Router) {
 			r.Post("/", playlistHandler.CreatePlaylistHandler)
 			r.Get("/", playlistHandler.GetUserPlaylistsHandler)
+			// Preview which of the caller's playlists already hold the selected songs.
+			r.Post("/membership", playlistHandler.PlaylistMembershipHandler)
 
 			r.Route("/{playlistID}", func(r chi.Router) {
 				r.Get("/", playlistHandler.GetPlaylistHandler)
 				r.Get("/download", playlistHandler.DownloadPlaylistHandler)
+				r.Get("/export/serato", playlistHandler.ExportSeratoCrateHandler)
 				r.Put("/", playlistHandler.UpdatePlaylistHandler)
 				r.Delete("/", playlistHandler.DeletePlaylistHandler)
 
 				// Playlist songs routes
 				r.Post("/songs", playlistHandler.AddSongToPlaylistHandler)
+				r.Post("/songs/batch", playlistHandler.AddSongsToPlaylistHandler)
 				r.Put("/reorder", playlistHandler.ReorderPlaylistSongsHandler)
 				r.Put("/order", playlistHandler.ReorderPlaylistOrderHandler)
 				r.Delete("/songs/{songID}", playlistHandler.RemoveSongFromPlaylistHandler)
@@ -87,8 +101,12 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 
 		// Tidal routes
 		r.Route("/api/tidal", func(r chi.Router) {
-			r.Post("/pair/start", tidalHandler.PairStartHandler)
-			r.Get("/pair/status", tidalHandler.PairStatusHandler)
+			if authHandler.Cfg.TidalAuthFlow == "device" {
+				r.Post("/pair/start", tidalHandler.DevicePairStartHandler)
+				r.Get("/pair/status", tidalHandler.DevicePairStatusHandler)
+			} else {
+				r.Post("/login", tidalHandler.TidalLoginHandler)
+			}
 			r.Get("/status", tidalHandler.StatusHandler)
 			r.Put("/settings", tidalHandler.SettingsHandler)
 			r.Delete("/connection", tidalHandler.DisconnectHandler)
@@ -126,6 +144,13 @@ func New(authHandler *handlers.AuthHandler, uploadHandler *handlers.UploadHandle
 			// that lack them so "similar songs" works for the whole catalog.
 			r.Post("/api/admin/embeddings/backfill", backfillHandler.StartBackfillHandler)
 			r.Get("/api/admin/embeddings/backfill/status", backfillHandler.BackfillStatusHandler)
+
+			// Local folder import: ingest a server-side music root, one
+			// playlist per top-level folder.
+			r.Post("/api/admin/import-folder", importFolderHandler.StartImportFolderHandler)
+			r.Get("/api/admin/import-folder/status", importFolderHandler.ImportStatusHandler)
+			r.Get("/api/admin/import-folder/active", importFolderHandler.ActiveImportFolderHandler)
+			r.Post("/api/admin/import-folder/cancel", importFolderHandler.CancelImportFolderHandler)
 		})
 
 	})

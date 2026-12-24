@@ -51,16 +51,57 @@ PORT=8080
 UPLOAD_DIR=/root/uploads
 AUDIO_PROCESSOR_URL=http://audio-processor:8000
 EXPORT_CONCURRENCY=4
+MAX_ARCHIVE_SONGS=200
+DOWNLOAD_PREFETCH=2
 SIMILAR_SONGS_LIMIT=3
 
-# MinIO (required — the backend refuses to start without these; docker
+# Folder import: read-only host mount visible inside the backend container;
+# keep both equal so one path string works on host and container.
+MUSIC_ROOT_HOST=/bigd
+MUSIC_ROOT_CONTAINER=/bigd
+
+# Storage backend: "filesystem" serves library files in place from
+# STORAGE_ROOT (no copies of your files); "minio" stores objects in MinIO
+# and then the two MINIO_* keys below are required at startup.
+STORAGE_BACKEND=filesystem
+STORAGE_ROOT=/bigd
+STORAGE_UPLOAD_DIR=/root/uploads
+
+# MinIO credentials (required only when STORAGE_BACKEND=minio; docker
 # compose maps them from MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 MINIO_ACCESS_KEY=your-minio-access-key
 MINIO_SECRET_KEY=your-minio-secret-key
 
+# Tidal integration (optional). Pairing is gated off until an operator
+# confirms Tidal-side access works; see docs/USER_GUIDE.md.
+TIDAL_CLIENT_ID=
+TIDAL_CLIENT_SECRET=
+TIDAL_REDIRECT_URI=https://your-host/api/tidal/callback
+TIDAL_SCOPES=search.read collection.read playlists.read recommendations.read playback
+TIDAL_AUTH_FLOW=redirect
+TIDAL_PAIRING_ENABLED=false
+# Optional device-flow-only credential overrides:
+TIDAL_DEVICE_CLIENT_ID=
+TIDAL_DEVICE_CLIENT_SECRET=
+
 # Database URL (uses above variables)
 DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
 ```
+
+### Compression and caching
+
+The frontend container's nginx terminates the SPA and proxies `/api/` and
+`/rest/` to the backend:
+
+- JSON and JS/CSS payloads are gzipped (the library payload drops ~3x);
+- `/rest/` (Subsonic clients) is deliberately left uncompressed and
+  unbuffered — media streams are long-lived and latency-sensitive;
+- `/assets/*` (hashed filenames) is served `immutable` for a year and
+  `index.html` is `no-cache`, so redeploys never leave browsers pointing at
+  dead chunk names.
+
+If you put another proxy in front, keep TLS termination there and do not
+re-buffer media responses.
 
 ### Generate Secure JWT Secret
 
@@ -68,11 +109,55 @@ DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${PO
 openssl rand -base64 32
 ```
 
+### Storage backends
+
+`STORAGE_BACKEND` selects where audio lives:
+
+- **`filesystem`** (recommended for a single host): the library is served
+  straight from disk. `STORAGE_ROOT` is the library root; existing files are
+  **referenced in place — never copied**. `STORAGE_UPLOAD_DIR` is the
+  admin-provided directory where browser uploads and Tidal imports are
+  written (hash-named). Re-running a folder import re-references songs whose
+  files moved, so the library self-heals.
+- **`minio`**: object storage; every external file is copied into the bucket.
+  MinIO runs under the compose profile `minio`
+  (`docker compose --profile minio up -d`), so it costs nothing when unused.
+
+Switching backends changes what `songs.file_path` means (object name vs
+library-relative path): it is a migration, not a config flip — switch, then
+re-run a folder import to re-home every song onto the new store.
+
+### Reverse Proxy (production subdomain)
+
+Every host port docker compose publishes (Postgres, backend,
+audio-processor, frontend, MinIO API/console) is bound to `127.0.0.1` —
+the stack is designed to sit behind a host nginx, and only nginx should be
+public. Host ports are configurable: `POSTGRES_PORT`, `BACKEND_PORT`,
+`AUDIO_PROCESSOR_PORT`, `FRONTEND_PORT`, `MINIO_API_PORT`,
+`MINIO_CONSOLE_PORT`.
+
+`deploy/nginx/biomuzak.mangrovia.io.conf` is a ready-made vhost: it proxies
+everything to the frontend container (`127.0.0.1:${FRONTEND_PORT}`), whose
+nginx in turn reverse-proxies `/api/` and `/rest/` to the backend on the
+compose network (same-origin — no CORS needed). Install and issue the
+certificate with:
+
+```bash
+sudo cp deploy/nginx/biomuzak.mangrovia.io.conf /etc/nginx/sites-available/
+sudo ln -s /etc/nginx/sites-available/biomuzak.mangrovia.io.conf \
+    /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d biomuzak.mangrovia.io --redirect
+```
+
+If you change `FRONTEND_PORT`, update the `proxy_pass` port in the vhost
+and reload nginx.
+
 ## Services
 
 ### PostgreSQL (Database)
 
-**Image**: `ghcr.io/tensorchord/vchord-postgres:pg17-v0.4.2`
+**Image**: `tensorchord/vchord-suite:pg18-latest`
 **Port**: 5432
 **Volume**: `postgres_data`
 
@@ -87,9 +172,15 @@ docker compose exec postgres pg_isready -U musicuser
 
 **Build**: `./audio-processor/Dockerfile`
 **Port**: 8000
-**Dependencies**: Essentia, FastAPI, NumPy
+**Dependencies**: Essentia (TF-enabled build: `essentia-tensorflow`), FastAPI, NumPy
 
-Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`).
+Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`). The essentia dependency must stay the **TF-enabled** `essentia-tensorflow` package: the plain `essentia` PyPI wheels ship without TensorFlow bindings, so `TensorflowPredictMAEST` does not exist there.
+
+**GPU embeddings**: the image is based on `nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04` because the bundled TensorFlow 2.5 build is GPU-capable but needs CUDA 11.x + cuDNN 8 runtime libraries. The compose service reserves the NVIDIA GPU (`gpus: all`) and sets `TF_FORCE_GPU_ALLOW_GROWTH=true`, so TensorFlow allocates GPU memory on demand (~1 GB for the model) instead of grabbing the whole card. Requirements on the host: an NVIDIA driver plus `nvidia-container-toolkit` with the Docker `nvidia` runtime registered. To run CPU-only instead, remove the `gpus` reservation and set `CUDA_VISIBLE_DEVICES=""`.
+
+The container runs a single uvicorn worker (`--workers 1`): one process owns the cached MAEST graph and serializes inference calls with an in-process lock (Essentia's predictor is not thread-safe), and the backend batches embedding jobs through it. With one worker there is no multi-worker supervisor ping that could kill a worker mid-request. The compose healthcheck is a TCP liveness probe, so long GPU inference no longer marks the container unhealthy.
+
+The compose service caps the container at `AUDIO_PROCESSOR_CPUS` (default 2) cores and gives it `AUDIO_PROCESSOR_THREADS` (default 2) TensorFlow/OMP threads: with MAEST on the GPU only decode/spectrogram/API work stays on the CPU, keeping the host free for other workloads.
 
 **Test Endpoint**:
 ```bash
@@ -355,6 +446,55 @@ docker compose up -d
 
 ## Production Deployment
 
+### Installing on another host
+
+The compose stack is portable: everything host-specific lives in `.env` plus the
+nginx lines below that stock configs do not provide. The deployment mechanism
+itself (nginx, TLS, firewall) stays the sysadmin's responsibility; this is the
+checklist of what the app side needs:
+
+1. **Prerequisites**: Docker with the compose plugin, nginx, certbot, and a DNS
+   name pointing at the host.
+2. **Clone and configure**:
+   ```bash
+   git clone <repo> && cd biomuzak
+   cp .env.example .env
+   ```
+   Set at minimum `POSTGRES_USER/PASSWORD/DB`, `JWT_SECRET`
+   (`openssl rand -base64 32`), `ADMIN_USERNAME/ADMIN_PASSWORD/ADMIN_EMAIL`,
+   `ALLOW_REGISTRATION=false`, and the storage block (`STORAGE_BACKEND`,
+   `STORAGE_ROOT`, `STORAGE_UPLOAD_DIR`) pointing at that host's library
+   directory; `MUSIC_ROOT_HOST`/`MUSIC_ROOT_CONTAINER` only if folder import is
+   used.
+3. **Start the stack**: `docker compose up -d --build`. The database starts
+   empty; the admin account is bootstrapped from `.env` on first start.
+4. **Host nginx**:
+   - Copy `deploy/nginx/biomuzak.mangrovia.io.conf` into `sites-available` and
+     set `server_name` to the domain and `proxy_pass` to
+     `127.0.0.1:<FRONTEND_PORT>` (the file header carries the install commands);
+   - `sudo certbot --nginx -d <domain> --redirect`;
+   - two one-liners stock configs do not provide:
+     - the password-scrubbing log format, so Subsonic clients that send
+       credentials in the query string (`p=` / `enc:` modes) never leak them
+       into the access log. In the `http` block (or a `conf.d/*.conf` snippet):
+       ```nginx
+       log_format biomuzak_noargs '$remote_addr - $remote_user [$time_local] "$request_method $uri" $status $body_bytes_sent "$http_user_agent"';
+       ```
+       and in each server block:
+       ```nginx
+       access_log /var/log/nginx/biomuzak-access.log biomuzak_noargs;
+       ```
+     - HTTP/2 in the certbot-generated 443 server block: `http2 on;` (nginx
+       >= 1.25; on older versions append `http2` to the `listen 443 ssl` line).
+5. **Tidal (optional)**: register `https://<domain>/api/tidal/callback` in the
+   Tidal developer console, set `TIDAL_REDIRECT_URI` to match in `.env`, and
+   only then flip `TIDAL_PAIRING_ENABLED=true` (pairing ships gated off).
+6. **Verify**: `curl https://<domain>/api/health`, sign in through the web UI,
+   and open `https://<domain>/api/docs` for the API reference.
+
+No secrets are committed: `.env` is git-ignored and `.env.example` carries
+placeholders only.
+
 ### Security Considerations
 
 1. **Change default passwords**:
@@ -499,8 +639,9 @@ services:
 ```yaml
 services:
   audio-processor:
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+    command: uvicorn audio_processor.main:app --host 0.0.0.0 --port 8000 --workers 4 --timeout-worker-healthcheck 1800
 ```
+Keep `--timeout-worker-healthcheck` well above a full inference — see the Audio Processor section above.
 
 ### Backend
 

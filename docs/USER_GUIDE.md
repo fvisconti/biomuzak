@@ -7,13 +7,14 @@ Welcome to biomuzak! This guide will help you get started with your self-hosted 
 1. [Installation](#installation)
 2. [Getting Started](#getting-started)
 3. [Uploading Music](#uploading-music)
-4. [Browsing Your Library](#browsing-your-library)
-5. [Creating Playlists](#creating-playlists)
-6. [Discovering Similar Songs](#discovering-similar-songs)
-7. [Importing from Tidal](#importing-from-tidal)
-8. [Using Mobile Apps](#using-mobile-apps)
-9. [Tips & Tricks](#tips--tricks)
-10. [Troubleshooting](#troubleshooting)
+4. [Importing a local folder](#importing-a-local-folder)
+5. [Browsing Your Library](#browsing-your-library)
+6. [Creating Playlists](#creating-playlists)
+7. [Discovering Similar Songs](#discovering-similar-songs)
+8. [Importing from Tidal](#importing-from-tidal)
+9. [Using Mobile Apps](#using-mobile-apps)
+10. [Tips & Tricks](#tips--tricks)
+11. [Troubleshooting](#troubleshooting)
 
 ## Installation
 
@@ -79,14 +80,22 @@ biomuzak supports two onboarding modes:
 If you are an administrator:
 
 1. Login with your admin account
-2. Open the Admin page (link in the Library header)
-3. Create new users by entering a username and password
-   - Passwords are securely hashed on the server
-   - Email is optional and defaults to `username@local` if omitted
+2. Open the Admin page (the **Admin Users** entry in the sidebar)
+3. Review existing users and delete users from the table
+   - Deletion asks for confirmation first
+
+Creating users is currently available only through the admin API
+(`POST /api/admin/users` with `{username, password, email?, is_admin?}`;
+passwords are hashed on the server, email is optional). The web form for
+this step is not built yet — the page lists and deletes, nothing more.
 
 ## Uploading Music
 
 biomuzak supports common audio formats including MP3, FLAC, AAC, OGG, and more.
+
+Files **without embedded tags** are still accepted: they are ingested with the
+filename as title (Navidrome-style) instead of being rejected, so nothing in
+your library is silently skipped.
 
 ### Web Upload
 
@@ -126,16 +135,59 @@ biomuzak automatically extracts metadata from your audio files:
 - Genre detection works best when artist names are accurate
 - Large files (FLAC) take longer to process
 
+## Importing a local folder
+
+If your music already lives on the server, admins can ingest a whole directory
+tree in one go from **Upload → Import a server folder**:
+
+1. Enter an absolute path (e.g. `/bigd/muzak`) and press **Import**.
+2. The app walks the tree and ingests every supported audio file
+   (MP3, FLAC, WAV, M4A, OGG, case-insensitive; everything else is ignored).
+3. Each **top-level folder becomes a playlist** named after the folder; files
+   in subfolders join that playlist as well. Files sitting directly in the
+   root are ingested without a playlist.
+4. Files already in the library (matched by content hash) are never stored
+   twice; an existing song is simply linked to the folder's playlist.
+
+Progress (processed / total / failed and the file being processed) is shown
+live, and the job can be cancelled while it runs. Only one import job runs at
+a time; a second start returns an error until the first finishes.
+
+Embeddings are computed **in the background**: the import finishes once the
+files are ingested and linked, then a second phase fills in the 768-dim
+vectors for every song missing one (including songs left behind by an
+cancelled run). The card shows `Embeddings: X/Y` while that phase runs, and
+the library is fully usable before it ends — "similar songs" simply gets
+better as embeddings land. The same phase can be re-run on demand with the
+admin embedding-backfill endpoint.
+
 ## Browsing Your Library
 
 ### Library View
 
+The sidebar can be collapsed to a narrow icon rail with the chevron in its
+header (the choice is remembered between visits).
+
 The library displays all your music in a sortable, filterable table:
 
 - **Search**: Type in the search box to filter by any field
+- **Cover art**: each row shows a small thumbnail of the file's embedded
+  cover art; files without artwork get a neutral placeholder
 - **Sort**: Click column headers to sort
-- **Select**: Click on a song to play it
+- **Play**: Click the play button on a row
+- **Select & download**: Tick the row checkboxes to select songs (the header
+  checkbox selects the current page; selections survive page changes), then
+  **Download N selected** saves them as one zip archive. Selections larger
+  than `MAX_ARCHIVE_SONGS` (default 200) are refused with a message
+- **Select & add to playlist**: With songs selected, click **Add to playlist**,
+  pick one of your playlists, or type a new name and click **Create & add** —
+  the new playlist is created with the selected songs already in it.
+  Playlists that already contain the selection are flagged ("Already in
+  playlist" / "k of n already in"); songs already in the target playlist are
+  skipped, never duplicated or moved
 - **Rate**: Click stars to rate songs (1-5 stars)
+- **Pagination**: the table shows 100 rows per page — use **Previous/Next**
+  below it; selections and sort order survive page changes
 
 ### Filters
 
@@ -143,8 +195,8 @@ Use the filter options to find music:
 - **Artist**: View all songs by an artist
 - **Album**: Browse complete albums
 - **Genre**: Filter by musical genre. Each stored audio file also carries
-  `genre`/`artist` tags in MinIO, so the library can be browsed from outside
-  the app; changing a song's genre keeps the tag in sync.
+  `genre`/`artist` tags on the file itself, so the library can be browsed from
+  outside the app; changing a song's genre keeps the tag in sync.
 - **Year**: Find music from specific years
 - **Rating**: Show only your favorite songs
 
@@ -154,11 +206,19 @@ Use the filter options to find music:
 2. Use the **player controls** at the bottom:
    - Play/Pause
    - Previous/Next track
-   - Volume control
+   - Volume slider and mute button (the level is remembered in the browser)
    - Progress bar (click to seek)
 3. The player continues playing as you browse
+4. Playback **streams** from the server: audio starts as soon as the first
+   chunks buffer and seeking issues range requests — nothing is downloaded in
+   full before playback, however long the track
 
 ## Creating Playlists
+
+Playlists are **shared across the household**: every user on the server can
+see and open every playlist (also from Subsonic apps), and each shows its
+owner. Only the owner can rename it, delete it, or change its tracks; ratings
+stay personal to each user.
 
 Playlists help you organize your favorite music.
 
@@ -186,10 +246,50 @@ Playlists help you organize your favorite music.
 ### Managing Playlists
 
 - **Rename**: Click the playlist name to edit
-- **Sort**: Click the **Title**, **Artist**, or **Added** column header to sort; the choice is saved with the playlist (new songs appear most-recent first by default)
+- **Sort**: Click the **Title**, **Artist**, **Album**, **Year**, or **Duration**
+  column header to sort; the choice is saved with the playlist (new songs
+  appear most-recent first by default)
 - **Reorder songs**: Drag and drop songs in the playlist — a manual order switches the playlist to that arrangement and keeps it
-- **Remove songs**: Click the **X** next to a song
-- **Delete playlist**: Click **Delete Playlist** (songs remain in your library)
+- **Select & download**: Tick row checkboxes (header checkbox selects the
+  current page), then **Download N selected** saves them as one zip archive
+- **Select & add to playlist**: Check songs here or in the library, click
+  **Add to playlist**, choose a playlist you own, or create a new one via
+  **Create & add** — the selection lands in the new playlist automatically.
+  Playlists that already contain the selection are flagged and skipped songs
+  are left untouched
+- **Remove from playlist**: Click the **X** next to a song — this only removes
+  the playlist entry; the song stays in the shared library and its audio file
+  is never touched
+- **Delete playlist**: Click **Delete Playlist** — deletes the playlist only;
+  songs stay in your library and audio files are never deleted
+
+Songs are **never deleted physically** anywhere in biomuzak: no playlist
+button or library action removes an audio file from disk or object storage.
+
+Playlists with many songs render 30 rows at a time; use the page-size
+selector (30/50/100) and Prev/Next above or below the table to page through
+them. Drag-to-reorder works within the loaded pages and preserves the full
+order.
+
+### Exporting a Playlist to Serato
+
+Serato DJ cannot import playlist files, but it reads crate files
+(`.crate`) from the volume that holds the music (its portable-library
+mechanism). The **Export to Serato** button on a playlist produces such a
+crate with the tracks remapped to your drive:
+
+1. On the playlist page, click **Export to Serato**.
+2. Enter the path where the library root is mirrored on your drive (for
+   example `/Volumes/toblerone/Playlists` if the server's library folder is
+   mirrored there). The dialog shows where the crate must be dropped.
+3. Download the `.crate` file and copy it into the shown `_Serato_/Subcrates/`
+   folder on the drive (create the folders if they don't exist yet).
+   Close Serato while you copy it — it rewrites its library on exit.
+4. Restart Serato with the drive connected: the crate appears and its
+   tracks link to the files on the drive. Tracks whose files are not on the
+   drive show as missing.
+
+The crate keeps the playlist's current sort order.
 
 ## Discovering Similar Songs
 
@@ -245,6 +345,16 @@ records per-song success/failure counts in the status snapshot.
 ## Importing from Tidal
 
 The **Tidal** page imports audio from Tidal straight into your library.
+
+### Pairing and the operator gate
+
+Tidal access needs a server-side pairing: an operator signs in to Tidal once
+(OAuth redirect or device flow, chosen by `TIDAL_AUTH_FLOW`). Pairing is
+**disabled by default** (`TIDAL_PAIRING_ENABLED=false`) because Tidal's auth
+service currently rejects the client credentials available to self-hosted
+apps; while disabled the connect button is greyed out with an explanation.
+Once an operator enables the gate, the page walks you through approval and
+stores the credentials server-side — they never leave the server.
 
 ### How It Works
 

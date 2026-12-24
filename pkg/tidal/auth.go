@@ -2,7 +2,10 @@ package tidal
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -231,4 +234,74 @@ func (a *AuthClient) GetValidAccessToken(ctx context.Context, userID int) (strin
 		return "", fmt.Errorf("failed to persist refreshed tidal token: %w", err)
 	}
 	return tr.AccessToken, nil
+}
+
+const tidalLoginBaseURL = "https://login.tidal.com"
+
+// GeneratePKCE returns a PKCE code verifier and its S256 challenge, per RFC 7636.
+func GeneratePKCE() (string, string, error) {
+	buf := make([]byte, 48)
+	if _, err := rand.Read(buf); err != nil {
+		return "", "", fmt.Errorf("failed to generate PKCE verifier: %w", err)
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// BuildAuthorizeURL returns the Tidal login URL for the authorization-code
+// flow with PKCE (S256), per the Tidal SDK auth spec.
+func (a *AuthClient) BuildAuthorizeURL(redirectURI string, scopes []string, challenge, state string) string {
+	q := url.Values{}
+	q.Set("client_id", a.ClientID)
+	q.Set("response_type", "code")
+	q.Set("code_challenge", challenge)
+	q.Set("code_challenge_method", "S256")
+	q.Set("redirect_uri", redirectURI)
+	q.Set("scope", strings.Join(scopes, " "))
+	if state != "" {
+		q.Set("state", state)
+	}
+	return tidalLoginBaseURL + "/authorize?" + q.Encode()
+}
+
+// ExchangeAuthCode trades an authorization code plus its PKCE verifier for
+// tokens at the OAuth2 token endpoint.
+func (a *AuthClient) ExchangeAuthCode(ctx context.Context, code, verifier, redirectURI string) (*TokenResponse, error) {
+	form := url.Values{}
+	form.Set("grant_type", "authorization_code")
+	form.Set("code", code)
+	form.Set("code_verifier", verifier)
+	form.Set("redirect_uri", redirectURI)
+	form.Set("client_id", a.ClientID)
+	if a.ClientSecret != "" {
+		form.Set("client_secret", a.ClientSecret)
+	}
+	return a.postToken(ctx, a.BaseURL+"/token", form)
+}
+
+// postToken POSTs a form to the token endpoint and decodes the response.
+func (a *AuthClient) postToken(ctx context.Context, endpoint string, form url.Values) (*TokenResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("failed to build token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := a.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("token request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read token response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("token endpoint returned %d: %s", resp.StatusCode, string(body))
+	}
+	var tr TokenResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return nil, fmt.Errorf("failed to parse token response: %w", err)
+	}
+	return &tr, nil
 }

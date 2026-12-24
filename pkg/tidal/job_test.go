@@ -13,8 +13,8 @@ func TestRunBatch_ConcurrencyAndCompletion(t *testing.T) {
 	const concurrency = 3
 
 	var (
-		mu           sync.Mutex
-		current      int
+		mu            sync.Mutex
+		current       int
 		maxConcurrent int
 	)
 

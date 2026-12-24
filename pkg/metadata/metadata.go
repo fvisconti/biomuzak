@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go-postgres-example/pkg/config"
@@ -30,6 +31,10 @@ import (
 // ProcessorAPI defines the interface for a metadata processor.
 type ProcessorAPI interface {
 	ProcessFile(filePath string, userID int, playlistID int) error
+	// ProcessFileDeferredEmbedding ingests without calling the embedding
+	// service; embeddings are enqueued separately by background jobs.
+	ProcessFileDeferredEmbedding(filePath string, userID int, playlistID int) error
+	GenerateEmbeddingForSong(ctx context.Context, songID int) error
 }
 
 // Processor handles the metadata processing logic.
@@ -61,6 +66,29 @@ func NewProcessor(db *sql.DB, cfg *config.Config, storage storage.StorageService
 }
 
 // ProcessFile orchestrates the entire process for a single file.
+// refreshDurationIfNeeded fills a stored duration of 0 (older imports never
+// recorded one) from the file's container header. Best effort: an unparseable
+// file is left alone, and the UPDATE is guarded so a concurrent real value
+// wins.
+func (p *Processor) refreshDurationIfNeeded(filePath string, songID int) {
+	var current int
+	if err := p.DB.QueryRow("SELECT duration FROM songs WHERE id = $1", songID).Scan(&current); err != nil {
+		return
+	}
+	if current > 0 {
+		return
+	}
+	d, _ := audioDurationSeconds(filePath)
+	if d <= 0 {
+		return
+	}
+	if _, err := p.DB.Exec(
+		"UPDATE songs SET duration = $1 WHERE id = $2 AND duration = 0", d, songID,
+	); err != nil {
+		log.Printf("duration refresh failed for song %d: %v", songID, err)
+	}
+}
+
 func (p *Processor) getGenre(song *models.Song, filePath string) (string, error) {
 	// 1. Try to get genre from MusicBrainz
 	if song.Artist != "" {
@@ -91,18 +119,33 @@ func (p *Processor) getGenre(song *models.Song, filePath string) (string, error)
 	return song.Genre, nil
 }
 
+// ProcessFile ingests a file and generates its embedding (upload path).
 func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) error {
+	_, err := p.processFileInner(filePath, userID, playlistID, true)
+	return err
+}
+
+// ProcessFileDeferredEmbedding runs the ingest half of ProcessFile — metadata,
+// storage, DB row, user link and playlist link — without calling the
+// embedding service. Callers enqueue embeddings separately (import/backfill
+// jobs) so library writes are not blocked on MAEST inference.
+func (p *Processor) ProcessFileDeferredEmbedding(filePath string, userID int, playlistID int) error {
+	_, err := p.processFileInner(filePath, userID, playlistID, false)
+	return err
+}
+
+func (p *Processor) processFileInner(filePath string, userID int, playlistID int, withEmbedding bool) (int, error) {
 	// 1. Generate file hash
 	hash, err := generateFileHash(filePath)
 	if err != nil {
-		return fmt.Errorf("failed to generate hash for %s: %w", filePath, err)
+		return 0, fmt.Errorf("failed to generate hash for %s: %w", filePath, err)
 	}
 
 	// 2. Check for duplicates
 	// 2. Check for duplicates
 	exists, existingID, err := p.songExists(hash)
 	if err != nil {
-		return fmt.Errorf("failed to check for song existence: %w", err)
+		return 0, fmt.Errorf("failed to check for song existence: %w", err)
 	}
 
 	var songID int
@@ -110,20 +153,38 @@ func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) err
 		log.Printf("Song with hash %s already exists. Using existing ID %d.", hash, existingID)
 		songID = existingID
 		// Even if it exists, we must link it to the user and playlist!
+		// Older imports stored duration 0; refill it from the file header.
+		p.refreshDurationIfNeeded(filePath, existingID)
+		// Re-home the song onto the file's current location when the
+		// backend can reference it in place (no copy).
+		if name, ok, rerr := p.Storage.Reference(context.Background(), filePath); rerr == nil && ok {
+			if _, uerr := p.DB.Exec(
+				"UPDATE songs SET file_path = $1 WHERE id = $2 AND file_path <> $1",
+				name, songID,
+			); uerr != nil {
+				log.Printf("rehome: failed to update song %d: %v", songID, uerr)
+			}
+		}
 	} else {
 		// New Song Logic
 
 		// 3. Extract metadata from file
 		song, err := extractMetadata(filePath)
 		if err != nil {
-			return fmt.Errorf("failed to extract metadata from %s: %w", filePath, err)
+			return 0, fmt.Errorf("failed to extract metadata from %s: %w", filePath, err)
 		}
 		song.FingerprintHash = hash
 
-		// 4. Move file to permanent storage location
-		permanentPath, err := p.moveToUploadDir(filePath, hash)
-		if err != nil {
-			return fmt.Errorf("failed to move file to upload directory: %w", err)
+		// 4. Store the file: anything already inside the storage root is
+		// referenced in place (no hard copy); everything else is uploaded.
+		var permanentPath string
+		if name, ok, rerr := p.Storage.Reference(context.Background(), filePath); rerr == nil && ok {
+			permanentPath = name
+		} else {
+			permanentPath, err = p.moveToUploadDir(filePath, hash)
+			if err != nil {
+				return 0, fmt.Errorf("failed to move file to upload directory: %w", err)
+			}
 		}
 		song.FilePath = permanentPath
 
@@ -136,14 +197,14 @@ func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) err
 		// 6. Get genre using the new logic
 		genreName, err := p.getGenre(song, filePath)
 		if err != nil {
-			return fmt.Errorf("failed to get genre: %w", err)
+			return 0, fmt.Errorf("failed to get genre: %w", err)
 		}
 
 		// 7. Find or create genre
 		if genreName != "" {
 			genreID, err := p.findOrCreateGenre(genreName)
 			if err != nil {
-				return fmt.Errorf("failed to find or create genre: %w", err)
+				return 0, fmt.Errorf("failed to find or create genre: %w", err)
 			}
 			song.GenreID = sql.NullInt64{Int64: int64(genreID), Valid: true}
 		}
@@ -151,7 +212,7 @@ func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) err
 		// 8. Save song to database
 		songID, err = p.saveSong(song)
 		if err != nil {
-			return fmt.Errorf("failed to save song %s: %w", song.Title, err)
+			return 0, fmt.Errorf("failed to save song %s: %w", song.Title, err)
 		}
 		song.ID = songID
 
@@ -160,15 +221,17 @@ func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) err
 		p.tagSongObject(permanentPath, song, genreName)
 
 		// 9. Get and save song embedding (using the original temp file path)
-		embedding, err := p.getEmbeddingsFromService(context.Background(), filePath)
-		if err != nil {
-			// Log the error but don't fail the whole process, as embedding is an enhancement.
-			log.Printf("Failed to get embedding for song ID %d: %v", songID, err)
-		} else {
-			if err := db.SaveSongEmbedding(p.DB, songID, embedding); err != nil {
-				log.Printf("Failed to save embedding for song ID %d: %v", songID, err)
+		if withEmbedding {
+			embedding, err := p.getEmbeddingsFromService(context.Background(), filePath)
+			if err != nil {
+				// Log the error but don't fail the whole process, as embedding is an enhancement.
+				log.Printf("Failed to get embedding for song ID %d: %v", songID, err)
 			} else {
-				log.Printf("Successfully saved embedding for song ID %d", songID)
+				if err := db.SaveSongEmbedding(p.DB, songID, embedding); err != nil {
+					log.Printf("Failed to save embedding for song ID %d: %v", songID, err)
+				} else {
+					log.Printf("Successfully saved embedding for song ID %d", songID)
+				}
 			}
 		}
 		log.Printf("Successfully processed and saved NEW song: %s - %s (ID: %d)", song.Artist, song.Title, song.ID)
@@ -183,17 +246,19 @@ func (p *Processor) ProcessFile(filePath string, userID int, playlistID int) err
 		log.Printf("Linked song %d to user %d", songID, userID)
 	}
 
-	// 11. Add to Playlist if requested
+	// 11. Add to Playlist if requested. The skip-safe insert leaves an
+	// existing playlist entry untouched (position and added_at keep their
+	// values), so rescanning a folder is incremental and non-destructive.
 	if playlistID > 0 {
-		// Default position is 0 (append)
-		if err := db.AddSongToPlaylist(p.DB, playlistID, songID, 0); err != nil {
+		added, _, err := db.AddSongsToPlaylist(p.DB, playlistID, []int{songID})
+		if err != nil {
 			log.Printf("Failed to add song %d to playlist %d: %v", songID, playlistID, err)
-		} else {
+		} else if added > 0 {
 			log.Printf("Added song %d to playlist %d", songID, playlistID)
 		}
 	}
 
-	return nil
+	return songID, nil
 }
 
 // getEmbeddingsFromService calls the audio processor microservice to generate
@@ -226,13 +291,7 @@ func (p *Processor) getEmbeddingsFromService(ctx context.Context, filePath strin
 		return nil, fmt.Errorf("failed to close multipart writer: %w", err)
 	}
 
-	// Create the HTTP request
 	url := p.Cfg.AudioProcessorURL + "/process-audio/"
-	req, err := http.NewRequestWithContext(ctx, "POST", url, body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
 
 	// Send the request using the shared client (which enforces a timeout).
 	// Fall back to a default client if none is configured (e.g. in tests).
@@ -241,28 +300,50 @@ func (p *Processor) getEmbeddingsFromService(ctx context.Context, filePath strin
 		client = &http.Client{Timeout: 5 * time.Minute}
 	}
 	log.Printf("Calling audio processor at %s for file %s", url, filePath)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to send request to audio processor: %w", err)
-	}
-	defer resp.Body.Close()
+	payload := body.Bytes()
+	var lastErr error
+	for attempt := 1; attempt <= embeddingAttempts; attempt++ {
+		if attempt > 1 {
+			// Give uvicorn a moment to respawn a worker that died mid-request.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(attempt-1) * time.Second):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payload))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create request: %w", err)
+		}
+		req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	// Check response status
-	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("audio processor returned status %d: %s", resp.StatusCode, string(bodyBytes))
-	}
+		resp, err := client.Do(req)
+		if err != nil {
+			// Transport-level failure: a worker died mid-request. Retry.
+			lastErr = fmt.Errorf("failed to send request to audio processor: %w", err)
+			log.Printf("audio processor attempt %d/%d failed for %s: %v", attempt, embeddingAttempts, filePath, err)
+			continue
+		}
 
-	// Parse the JSON response
-	var result struct {
-		Embedding []float64 `json:"embedding"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
+		if resp.StatusCode != http.StatusOK {
+			bodyBytes, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return nil, fmt.Errorf("audio processor returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		}
 
-	log.Printf("Successfully received embedding of dimension %d from audio processor", len(result.Embedding))
-	return result.Embedding, nil
+		var result struct {
+			Embedding []float64 `json:"embedding"`
+		}
+		decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+		resp.Body.Close()
+		if decodeErr != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", decodeErr)
+		}
+
+		log.Printf("Successfully received embedding of dimension %d from audio processor", len(result.Embedding))
+		return result.Embedding, nil
+	}
+	return nil, lastErr
 }
 
 // GenerateEmbeddingForSong generates and persists an embedding for an existing
@@ -369,6 +450,23 @@ func (p *Processor) tagSongObject(objectName string, song *models.Song, genreNam
 	}
 }
 
+// filenameFallbackSong derives minimal metadata from the file name for files
+// without parsable tags, so untagged uploads are ingested instead of rejected.
+func filenameFallbackSong(filePath string, info os.FileInfo) *models.Song {
+	base := strings.TrimSuffix(info.Name(), filepath.Ext(info.Name()))
+	duration, _ := audioDurationSeconds(filePath)
+	return &models.Song{
+		Title:        base,
+		Duration:     duration,
+		FileSize:     info.Size(),
+		LastModified: info.ModTime(),
+	}
+}
+
+// embeddingAttempts is how many times a transient audio-processor transport
+// failure (worker death under load) is retried with a growing backoff.
+const embeddingAttempts = 3
+
 func generateFileHash(filePath string) (string, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -393,7 +491,14 @@ func extractMetadata(filePath string) (*models.Song, error) {
 
 	meta, err := tag.ReadFrom(file)
 	if err != nil {
-		return nil, err
+		// Navidrome-style: ingest untagged files with filename-derived
+		// metadata instead of rejecting them.
+		fileInfo, statErr := file.Stat()
+		if statErr != nil {
+			return nil, statErr
+		}
+		log.Printf("metadata: %s has no parsable tags (%v); using filename fallback", filePath, err)
+		return filenameFallbackSong(filePath, fileInfo), nil
 	}
 
 	fileInfo, err := file.Stat()
@@ -401,14 +506,15 @@ func extractMetadata(filePath string) (*models.Song, error) {
 		return nil, err
 	}
 
+	durationSec, _ := audioDurationSeconds(filePath)
 	song := &models.Song{
 		Title:        meta.Title(),
 		Artist:       meta.Artist(),
 		Album:        meta.Album(),
 		Year:         meta.Year(),
 		Genre:        meta.Genre(),
-		Duration:     0, // dhowden/tag doesn't seem to provide duration directly
-		Bitrate:      0, // TODO: Extract from MP3 frame headers - library doesn't expose easily
+		Duration:     durationSec, // no tag API for duration; read the container header
+		Bitrate:      0,           // TODO: Extract from MP3 frame headers - library doesn't expose easily
 		FileSize:     fileInfo.Size(),
 		LastModified: fileInfo.ModTime(),
 	}

@@ -54,8 +54,7 @@ Thank you for your interest in contributing to biomuzak! This document provides 
 4. **Set up the audio processor**:
    ```bash
    cd audio-processor
-   pip install uv
-   uv pip install ".[test]"
+   uv sync
    ```
 
 5. **Start development services**:
@@ -65,7 +64,7 @@ Thank you for your interest in contributing to biomuzak! This document provides 
    
    # Terminal 2: Audio processor
    cd audio-processor
-   uvicorn main:app --reload
+   uv run uvicorn audio_processor.main:app --reload
    
    # Terminal 3: Backend
    go run cmd/server/main.go
@@ -96,7 +95,7 @@ Thank you for your interest in contributing to biomuzak! This document provides 
    
    # Python tests
    cd audio-processor
-   pytest
+   uv run pytest
    
    # Frontend tests
    cd frontend

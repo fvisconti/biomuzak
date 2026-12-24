@@ -45,6 +45,9 @@ func (f *fakeStreamStorage) DeleteObject(ctx context.Context, objectName string)
 func (f *fakeStreamStorage) TagObject(ctx context.Context, objectName string, tags map[string]string) error {
 	return nil
 }
+func (f *fakeStreamStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (f *fakeStreamStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return nil, nil
 }
@@ -90,8 +93,7 @@ func TestStreamSongHandler_GlobalCatalog(t *testing.T) {
 }
 
 // TestDownloadSongHandler_GlobalCatalog asserts that downloading a song is NOT
-// scoped to the requesting user's library. The query must be the unscoped
-// "SELECT id, title, artist, album, file_path FROM songs WHERE id = $1".
+// scoped to the requesting user's library: GetSongByID selects by id alone.
 func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -99,10 +101,10 @@ func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT id, title, artist, album, file_path FROM songs WHERE id = \$1`).
+	mock.ExpectQuery(`FROM songs s\s+LEFT JOIN genres g ON s.genre_id = g.id\s+WHERE s.id = \$1`).
 		WithArgs(7).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "artist", "album", "file_path"}).
-			AddRow(7, "Title", "Artist", "Album", "abc123.mp3"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year", "genre_id", "genre", "duration", "bitrate", "file_size", "last_modified"}).
+			AddRow(7, "fp", "abc123.mp3", "Title", "Artist", "Album", 0, 0, "", 0, 0, 0, time.Now()))
 
 	cfg := &config.Config{JWTSecret: "default-secret"}
 	h := handlers.NewStreamHandler(db, cfg, &fakeStreamStorage{data: []byte("ID3fakeaudio")})
@@ -118,4 +120,49 @@ func TestDownloadSongHandler_GlobalCatalog(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// deadlineCapture records the per-connection write deadline a handler sets.
+type deadlineCapture struct {
+	*httptest.ResponseRecorder
+	deadlineSet bool
+	deadline    time.Time
+}
+
+func (d *deadlineCapture) SetWriteDeadline(t time.Time) error {
+	d.deadlineSet = true
+	d.deadline = t
+	return nil
+}
+
+// TestStreamSongHandler_ClearsWriteDeadline: playback now streams at the
+// listening rate, so the response write outlives the server-wide 10-minute
+// WriteTimeout — a track longer than that would be cut off mid-audio. The
+// media handlers must clear the per-connection write deadline (Slowloris
+// remains mitigated by ReadHeaderTimeout/ReadTimeout at the server level).
+func TestStreamSongHandler_ClearsWriteDeadline(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT file_path FROM songs WHERE id = \$1`).
+		WithArgs(7).
+		WillReturnRows(sqlmock.NewRows([]string{"file_path"}).AddRow("abc123.mp3"))
+
+	cfg := &config.Config{JWTSecret: "default-secret"}
+	h := handlers.NewStreamHandler(db, cfg, &fakeStreamStorage{data: []byte("ID3fakeaudio")})
+
+	token, _ := auth.GenerateJWT(99, "default-secret")
+	req, _ := http.NewRequest("GET", "/api/songs/7/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req = withSongID(req, "7")
+
+	cap := &deadlineCapture{ResponseRecorder: httptest.NewRecorder()}
+	middleware.Authenticator("default-secret")(http.HandlerFunc(h.StreamSongHandler)).ServeHTTP(cap, req)
+
+	assert.Equal(t, http.StatusOK, cap.Code)
+	assert.True(t, cap.deadlineSet, "stream handler must set a write deadline")
+	assert.True(t, cap.deadline.IsZero(), "stream write deadline must be cleared, not the 10m default")
 }

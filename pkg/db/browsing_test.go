@@ -2,8 +2,9 @@ package db
 
 import (
 	"context"
-	"time"
+	"fmt"
 	"testing"
+	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
@@ -11,9 +12,10 @@ import (
 )
 
 func fullSongRows(ids ...int) *sqlmock.Rows {
-	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified"})
+	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified", "fingerprint_hash", "file_path"})
 	for i, id := range ids {
-		rows.AddRow(id, "Song "+string(rune('A'+i)), "Artist X", "Album Y", 2020, "House", 200, 320, 1234, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+		rows.AddRow(id, "Song "+string(rune('A'+i)), "Artist X", "Album Y", 2020, "House", 200, 320, 1234,
+			time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), fmt.Sprintf("fp%d", id), fmt.Sprintf("songs/a%d.flac", id))
 	}
 	return rows
 }
@@ -23,7 +25,7 @@ func TestGetSongFull(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT s\.id, s\.title, s\.artist, s\.album, s\.year,`+`.*WHERE s\.id = \$1`).
+	mock.ExpectQuery(`SELECT s\.id, s\.title, s\.artist, s\.album, s\.year,` + `.*WHERE s\.id = \$1`).
 		WithArgs(5).
 		WillReturnRows(fullSongRows(5))
 
@@ -32,6 +34,8 @@ func TestGetSongFull(t *testing.T) {
 	assert.Equal(t, 5, song.ID)
 	assert.Equal(t, "House", song.Genre)
 	assert.Equal(t, 320, song.Bitrate)
+	assert.Equal(t, "fp5", song.FingerprintHash)
+	assert.Equal(t, "songs/a5.flac", song.FilePath)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

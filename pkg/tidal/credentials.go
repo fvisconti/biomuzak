@@ -10,13 +10,13 @@ import (
 
 // Credentials holds a user's Tidal OAuth tokens + config.
 type Credentials struct {
-	UserID                int
-	TidalUserID           int64
-	TidalUsername         string
-	AccessToken           string
-	RefreshToken          string
-	AccessTokenExpiresAt  time.Time
-	Config                TidalConfig
+	UserID               int
+	TidalUserID          int64
+	TidalUsername        string
+	AccessToken          string
+	RefreshToken         string
+	AccessTokenExpiresAt time.Time
+	Config               TidalConfig
 }
 
 // UpsertCredentials inserts or updates a user's Tidal credentials.

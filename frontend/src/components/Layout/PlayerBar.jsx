@@ -3,11 +3,12 @@ import {
     Box, HStack, Text, IconButton, Slider, SliderTrack, SliderFilledTrack, SliderThumb,
     VStack, Button, useColorModeValue
 } from '@chakra-ui/react';
-import { FiPlay, FiPause, FiSkipBack, FiSkipForward, FiMusic } from 'react-icons/fi';
+import { FiPlay, FiPause, FiSkipBack, FiSkipForward, FiMusic, FiX, FiVolume1, FiVolume2, FiVolumeX } from 'react-icons/fi';
 import { usePlayer } from '../../context/PlayerContext';
+import SongThumb from '../Music/SongThumb';
 
 const PlayerBar = () => {
-    const { currentSong, isPlaying, togglePlay, playNext, playPrev, progress, duration, seek, similarSongs, playSong } = usePlayer();
+    const { currentSong, isPlaying, togglePlay, playNext, playPrev, progress, duration, seek, similarSongs, similarNote, playSong, volume, muted, changeVolume, toggleMute } = usePlayer();
     const bg = useColorModeValue('white', 'gray.900');
     const border = useColorModeValue('gray.200', 'gray.700');
     const panelBg = useColorModeValue('gray.50', 'gray.800');
@@ -18,15 +19,12 @@ const PlayerBar = () => {
 
     return (
         <Box
-            position="fixed"
-            bottom="0"
-            left="0"
-            right="0"
+            flexShrink={0}
             bg={bg}
             borderTop="1px"
             borderColor={border}
             p={4}
-            zIndex="1000"
+            zIndex="10"
             boxShadow="0 -2px 10px rgba(0,0,0,0.1)"
         >
             {/* Similar tracks panel (click-to-play). Empty state when the
@@ -40,10 +38,23 @@ const PlayerBar = () => {
                     border="1px"
                     borderColor={border}
                 >
-                    <Text fontSize="sm" fontWeight="bold" mb={2}>Similar tracks</Text>
+                    <HStack justify="space-between" mb={2}>
+                        <Text fontSize="sm" fontWeight="bold">Similar tracks</Text>
+                        <IconButton
+                            icon={<FiX />}
+                            size="xs"
+                            variant="ghost"
+                            aria-label="Close similar tracks"
+                            onClick={() => setShowSimilar(false)}
+                        />
+                    </HStack>
                     {similarSongs.length === 0 ? (
                         <Text fontSize="sm" color="gray.500">
-                            No similar tracks available for this song.
+                            {similarNote === 'no-embedding'
+                                ? 'This song has no embedding yet, so similar tracks are unavailable. An admin can generate embeddings for the catalog with the backfill job (API docs → POST /api/admin/embeddings/backfill).'
+                                : similarNote === 'error'
+                                    ? 'Could not load similar tracks for this song.'
+                                    : 'No similar tracks available for this song.'}
                         </Text>
                     ) : (
                         <VStack align="stretch" spacing={1}>
@@ -77,16 +88,7 @@ const PlayerBar = () => {
             <HStack spacing={4} justify="space-between" align="center">
                 {/* Song Info */}
                 <HStack flex="1" spacing={4}>
-                    <Box
-                        w="50px"
-                        h="50px"
-                        bg="gray.300"
-                        borderRadius="md"
-                        overflow="hidden"
-                    >
-                        {/* Placeholder for album art if available */}
-                        <Box w="100%" h="100%" bg="brand.500" />
-                    </Box>
+                    <SongThumb key={currentSong.id} hash={currentSong.fingerprint_hash} size={50} />
                     <VStack align="start" spacing={0}>
                         <Text fontWeight="bold" noOfLines={1}>{currentSong.title}</Text>
                         <Text fontSize="sm" color="gray.500" noOfLines={1}>{currentSong.artist}</Text>
@@ -135,8 +137,32 @@ const PlayerBar = () => {
                     </HStack>
                 </VStack>
 
-                {/* Similar tracks toggle */}
-                <Box flex="1" display="flex" justifyContent="flex-end">
+                {/* Volume + Similar tracks toggle */}
+                <HStack flex="1" justify="flex-end" spacing={3}>
+                    <HStack spacing={2}>
+                        <IconButton
+                            icon={muted || volume === 0 ? <FiVolumeX /> : volume < 0.5 ? <FiVolume1 /> : <FiVolume2 />}
+                            aria-label={muted ? 'Unmute' : 'Mute'}
+                            title={muted ? 'Unmute' : 'Mute'}
+                            size="sm"
+                            variant="ghost"
+                            onClick={toggleMute}
+                        />
+                        <Slider
+                            aria-label="Volume"
+                            value={Math.round(volume * 100)}
+                            min={0}
+                            max={100}
+                            onChange={(v) => changeVolume(v / 100)}
+                            w="90px"
+                            focusThumbOnChange={false}
+                        >
+                            <SliderTrack>
+                                <SliderFilledTrack bg="brand.500" />
+                            </SliderTrack>
+                            <SliderThumb />
+                        </Slider>
+                    </HStack>
                     <Button
                         size="sm"
                         variant={showSimilar ? 'solid' : 'outline'}
@@ -146,7 +172,7 @@ const PlayerBar = () => {
                     >
                         Similar
                     </Button>
-                </Box>
+                </HStack>
             </HStack>
         </Box>
     );

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
-	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -23,7 +21,11 @@ type ReadSeekCloser interface {
 type StorageService interface {
 	UploadFile(ctx context.Context, objectName string, reader io.Reader, objectSize int64, contentType string) error
 	GetFileStream(ctx context.Context, objectName string) (ReadSeekCloser, error)
-	GetPresignedURL(ctx context.Context, objectName string, expires time.Duration) (*url.URL, error)
+	// Reference reports whether absPath is an existing library file that can
+	// be used in place (returned as an object name, without copying). Backends
+	// that cannot reference external files return ok=false and the caller
+	// falls back to uploading a copy.
+	Reference(ctx context.Context, absPath string) (name string, ok bool, err error)
 	DeleteObject(ctx context.Context, objectName string) error
 	// TagObject replaces the object's user tags (E4: genre/artist). Tags are
 	// informational metadata; callers treat failures as non-fatal.
@@ -94,14 +96,10 @@ func (s *MinIOStorage) GetFileStream(ctx context.Context, objectName string) (Re
 	return obj, nil
 }
 
-// GetPresignedURL generates a presigned URL for temporary access
-func (s *MinIOStorage) GetPresignedURL(ctx context.Context, objectName string, expires time.Duration) (*url.URL, error) {
-	reqParams := make(url.Values)
-	presignedURL, err := s.Client.PresignedGetObject(ctx, s.Bucket, objectName, expires, reqParams)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate presigned url: %w", err)
-	}
-	return presignedURL, nil
+// Reference is not supported by object storage: files live only in the
+// bucket, so an external file must be uploaded (copied) first.
+func (s *MinIOStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
 }
 
 // DeleteObject removes an object from the bucket.

@@ -60,9 +60,11 @@ func (h *SongHandler) GetSimilarSongsHandler(w http.ResponseWriter, r *http.Requ
 	json.NewEncoder(w).Encode(similarSongs)
 }
 
-// DeleteSongHandler permanently deletes a song from the catalog (DB row +
-// storage object). This is an admin-only operation: the catalog is shared,
-// so deleting a song removes it for all users. Cascading FKs remove the
+// DeleteSongHandler removes a song's catalog row (admin-only). The audio
+// file is NEVER deleted physically: the storage object is intentionally left
+// untouched, so the song remains on disk / in object storage and can be
+// re-imported. This is an admin-only operation: the catalog is shared, so
+// removing the row removes the song for all users. Cascading FKs remove the
 // song's user_songs ratings, embeddings, and playlist entries.
 func (h *SongHandler) DeleteSongHandler(w http.ResponseWriter, r *http.Request) {
 	songIDStr := chi.URLParam(r, "songID")
@@ -72,41 +74,18 @@ func (h *SongHandler) DeleteSongHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Fetch the file path before deleting the row.
-	filePath, err := db.GetSongFilePath(r.Context(), h.DB, songID)
+	res, err := h.DB.Exec("DELETE FROM songs WHERE id = $1", songID)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			http.Error(w, "Song not found", http.StatusNotFound)
-			return
-		}
-		http.Error(w, "Failed to look up song", http.StatusInternalServerError)
-		return
-	}
-
-	// Delete the DB row and the storage object concurrently — they are
-	// independent (the file path is already resolved).
-	type delResult struct {
-		err error
-	}
-	dbCh := make(chan delResult, 1)
-	go func() {
-		_, err := h.DB.Exec("DELETE FROM songs WHERE id = $1", songID)
-		dbCh <- delResult{err: err}
-	}()
-
-	var storageErr error
-	if h.Storage != nil {
-		storageErr = h.Storage.DeleteObject(r.Context(), filePath)
-	}
-
-	dbRes := <-dbCh
-	if dbRes.err != nil {
 		http.Error(w, "Failed to delete song", http.StatusInternalServerError)
 		return
 	}
-	if storageErr != nil {
-		// DB row is gone; storage cleanup is best-effort.
-		http.Error(w, "Song deleted from catalog but storage cleanup failed", http.StatusInternalServerError)
+	affected, err := res.RowsAffected()
+	if err != nil {
+		http.Error(w, "Failed to delete song", http.StatusInternalServerError)
+		return
+	}
+	if affected == 0 {
+		http.Error(w, "Song not found", http.StatusNotFound)
 		return
 	}
 

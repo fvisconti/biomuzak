@@ -15,6 +15,9 @@ type Playlist struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	SongCount int       `json:"song_count"`
 	SortKey   string    `json:"sort_key"`
+	// OwnerName is the display name of the owning user, surfaced so clients
+	// can label globally-discoverable collections.
+	OwnerName string `json:"owner_name,omitempty"`
 }
 
 // PlaylistSong represents a song in a playlist, with its position.
@@ -34,5 +37,6 @@ type FullPlaylist struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	SortKey   string         `json:"sort_key"`
+	OwnerName string         `json:"owner_name,omitempty"`
 	Songs     []PlaylistSong `json:"songs"`
 }

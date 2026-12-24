@@ -23,10 +23,10 @@ func TestGetSongsByUserID_GlobalCatalog(t *testing.T) {
 
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5).
-		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2020, 2, "genre2", 200, 320, 22345, time.Now(), nil)
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), 5, "").
+		AddRow(2, "hash2", "path2", "title2", "artist2", "album2", 2020, 2, "genre2", 200, 320, 22345, time.Now(), nil, "")
 
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
 		WithArgs(1).
@@ -59,8 +59,8 @@ func TestUpdateSongGenre_NoOwnershipCheck(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO genres (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id")).
 		WithArgs("House").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE songs SET genre_id = $1 WHERE id = $2")).
-		WithArgs(1, 42).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE songs SET genre_id = $1, manual_genre = $2 WHERE id = $3")).
+		WithArgs(1, "House", 42).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
 	err = UpdateSongGenre(db, 42, "House")
@@ -107,9 +107,9 @@ func TestGetSongsByUserID_RatingIsolation(t *testing.T) {
 	// bound a different user, the rating column would be non-NULL.
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(10, "hash10", "path10", "Shared Song", "Artist", "Album", 2023, 0, "", 200, 320, 99999, time.Now(), nil)
+		AddRow(10, "hash10", "path10", "Shared Song", "Artist", "Album", 2023, 0, "", 200, 320, 99999, time.Now(), nil, "")
 
 	// The join predicate must carry the requesting user's ID (42) as $1.
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
@@ -180,9 +180,9 @@ func TestGetAlbumSongs_Global(t *testing.T) {
 
 	rows := sqlmock.NewRows([]string{
 		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
-		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
 	}).
-		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), nil)
+		AddRow(1, "hash1", "path1", "title1", "artist1", "album1", 2021, 1, "genre1", 180, 320, 12345, time.Now(), nil, "")
 
 	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1")).
 		WithArgs(1, "album1", "artist1").
@@ -191,5 +191,38 @@ func TestGetAlbumSongs_Global(t *testing.T) {
 	songs, err := GetAlbumSongs(db, 1, "album1", "artist1")
 	assert.NoError(t, err)
 	assert.Len(t, songs, 1)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetSongsByUserIDPaged_SearchFiltersBothQueries asserts a text search
+// applies the q filter to BOTH the count query and the data query, with a
+// real WHERE clause (not an ON-clause append) and bound pattern argument.
+// Regression: the count query dropped the filter while still passing the
+// pattern arg, so any search returned 500 "expected 1 arguments, got 2" and
+// the UI showed "Your library is empty".
+func TestGetSongsByUserIDPaged_SearchFiltersBothQueries(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT COUNT\(\*\).*LEFT JOIN user_songs us ON s\.id = us\.song_id AND us\.user_id = \$1.*WHERE .*s\.title ILIKE \$2.*s\.artist ILIKE \$2.*s\.album ILIKE \$2`).
+		WithArgs(1, "%craig%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	rows := sqlmock.NewRows([]string{
+		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
+	}).AddRow(42, "hash", "path", "Craig", "Artist", "Album", 2020, 1, "House", 180, 320, 1234, time.Now(), nil, "")
+	mock.ExpectQuery(`WHERE .*s\.title ILIKE \$2.*ORDER BY s\.title ASC LIMIT \$3 OFFSET \$4`).
+		WithArgs(1, "%craig%", 100, 0).
+		WillReturnRows(rows)
+
+	songs, total, err := GetSongsByUserIDPaged(db, 1, map[string]string{"q": "craig"}, "title", "asc", 100, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, total)
+	assert.Len(t, songs, 1)
+	assert.Equal(t, 42, songs[0].ID)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

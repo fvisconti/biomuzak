@@ -23,7 +23,7 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
 			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
-			us.rating
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
 		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
@@ -33,21 +33,9 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 	argID := 2
 
 	// Add filters to the query
-	for key, value := range filters {
-		if value != "" {
-			if key == "q" {
-				query += fmt.Sprintf(" AND (s.title ILIKE $%d OR s.artist ILIKE $%d OR s.album ILIKE $%d)", argID, argID, argID)
-				value = "%" + value + "%"
-			} else if key == "year" {
-				query += fmt.Sprintf(" AND s.%s = $%d", key, argID)
-			} else {
-				query += fmt.Sprintf(" AND s.%s ILIKE $%d", key, argID)
-				value = "%" + value + "%"
-			}
-			args = append(args, value)
-			argID++
-		}
-	}
+	var clause string
+	clause, args, _ = libraryWhereClause(filters, args, argID)
+	query += clause
 
 	// Add sorting to the query
 	if sortBy != "" {
@@ -73,7 +61,7 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 		if err := rows.Scan(
 			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
 			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
-			&song.Rating,
+			&song.Rating, &song.ManualGenre,
 		); err != nil {
 			return nil, err
 		}
@@ -81,6 +69,92 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 	}
 
 	return songs, nil
+}
+
+// libraryWhereClause builds the parameterized filter clause shared by the
+// library list and count queries. Filter keys come from a fixed set in the
+// handler, never from raw user input.
+func libraryWhereClause(filters map[string]string, args []interface{}, argID int) (string, []interface{}, int) {
+	// Start with a real WHERE so callers can append it to the base query
+	// directly; a bare leading AND would bind to the LEFT JOIN's ON clause
+	// and filter nothing.
+	clause := " WHERE 1=1"
+	for key, value := range filters {
+		if value == "" {
+			continue
+		}
+		switch key {
+		case "q":
+			clause += fmt.Sprintf(" AND (s.title ILIKE $%d OR s.artist ILIKE $%d OR s.album ILIKE $%d)", argID, argID, argID)
+			value = "%" + value + "%"
+		case "year":
+			clause += fmt.Sprintf(" AND s.%s = $%d", key, argID)
+		default:
+			clause += fmt.Sprintf(" AND s.%s ILIKE $%d", key, argID)
+			value = "%" + value + "%"
+		}
+		args = append(args, value)
+		argID++
+	}
+	return clause, args, argID
+}
+
+// GetSongsByUserIDPaged returns one page of the library plus the total count
+// of matching rows, for web clients that paginate server-side instead of
+// loading the whole catalog.
+func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, sortBy, sortDir string, limit, offset int) ([]models.LibrarySong, int, error) {
+	base := `
+		SELECT
+			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
+			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
+		FROM songs s
+		LEFT JOIN genres g ON s.genre_id = g.id
+		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
+	`
+	where, args, _ := libraryWhereClause(filters, []interface{}{userID}, 2)
+
+	var total int
+	if err := db.QueryRow("SELECT COUNT(*)"+base[strings.Index(base, "FROM songs"):]+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	// Deterministic order: the whitelist keeps sort columns injection-free,
+	// and the fallback id order makes pagination stable.
+	orderBy := "s.id"
+	for _, allowed := range []string{"title", "artist", "album", "year", "duration", "rating", "last_modified"} {
+		if sortBy == allowed {
+			orderBy = "s." + allowed
+			break
+		}
+	}
+	dirLiteral, ok := map[string]string{"asc": "ASC", "desc": "DESC"}[sortDir]
+	if !ok {
+		dirLiteral = "ASC"
+	}
+	orderBy += " " + dirLiteral
+	query := base + where + " ORDER BY " + orderBy + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
+
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var songs []models.LibrarySong
+	for rows.Next() {
+		var song models.LibrarySong
+		if err := rows.Scan(
+			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
+			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
+			&song.Rating, &song.ManualGenre,
+		); err != nil {
+			return nil, 0, err
+		}
+		songs = append(songs, song)
+	}
+	return songs, total, rows.Err()
 }
 
 // RateSong inserts or updates a user's rating for a song
@@ -107,13 +181,6 @@ func AddUserSong(db *sql.DB, userID int, songID int) error {
 	return err
 }
 
-// DeleteUserSong removes a song from the user's library
-func DeleteUserSong(db *sql.DB, userID int, songID int) error {
-	query := `DELETE FROM user_songs WHERE user_id = $1 AND song_id = $2`
-	_, err := db.Exec(query, userID, songID)
-	return err
-}
-
 // UpdateSongGenre updates the genre of a song. The catalog is shared, so any
 // authenticated user may update any song's genre; there is no ownership check.
 func UpdateSongGenre(db *sql.DB, songID int, genreName string) error {
@@ -130,9 +197,9 @@ func UpdateSongGenre(db *sql.DB, songID int, genreName string) error {
 		return err
 	}
 
-	// Update song's genre
-	query := `UPDATE songs SET genre_id = $1 WHERE id = $2`
-	_, err = db.Exec(query, genreID, songID)
+	// Update song's genre and the manual badge override together.
+	query := `UPDATE songs SET genre_id = $1, manual_genre = $2 WHERE id = $3`
+	_, err = db.Exec(query, genreID, genreName, songID)
 	return err
 }
 
@@ -239,8 +306,15 @@ func GetSongFilePath(ctx context.Context, db *sql.DB, songID int) (string, error
 // GetSongByID retrieves song details by its ID
 func GetSongByID(db *sql.DB, songID int) (*models.Song, error) {
 	var song models.Song
-	query := `SELECT id, title, artist, album, file_path FROM songs WHERE id = $1`
-	err := db.QueryRow(query, songID).Scan(&song.ID, &song.Title, &song.Artist, &song.Album, &song.FilePath)
+	query := `SELECT
+			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
+			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified
+		FROM songs s
+		LEFT JOIN genres g ON s.genre_id = g.id
+		WHERE s.id = $1`
+	err := db.QueryRow(query, songID).Scan(
+		&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
+		&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +422,7 @@ func GetAlbumSongs(db *sql.DB, userID int, albumName string, artistName string) 
 		SELECT
 			s.id, s.fingerprint_hash, s.file_path, s.title, s.artist, s.album, s.year,
 			s.genre_id, COALESCE(g.name, '') as genre, s.duration, s.bitrate, s.file_size, s.last_modified,
-			us.rating
+			us.rating, COALESCE(s.manual_genre, '') as manual_genre
 		FROM songs s
 		LEFT JOIN genres g ON s.genre_id = g.id
 		LEFT JOIN user_songs us ON s.id = us.song_id AND us.user_id = $1
@@ -368,7 +442,7 @@ func GetAlbumSongs(db *sql.DB, userID int, albumName string, artistName string) 
 		if err := rows.Scan(
 			&song.ID, &song.FingerprintHash, &song.FilePath, &song.Title, &song.Artist, &song.Album, &song.Year,
 			&song.GenreID, &song.Genre, &song.Duration, &song.Bitrate, &song.FileSize, &song.LastModified,
-			&song.Rating,
+			&song.Rating, &song.ManualGenre,
 		); err != nil {
 			return nil, err
 		}

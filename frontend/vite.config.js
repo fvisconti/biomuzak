@@ -8,4 +8,15 @@ export default defineConfig({
     port: 3000,
     host: true,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Vendor split so app-code chunks stay cacheable across releases.
+        manualChunks: {
+          react: ['react', 'react-dom', 'react-router-dom'],
+          chakra: ['@chakra-ui/react', '@emotion/react', '@emotion/styled', 'framer-motion'],
+        },
+      },
+    },
+  },
 })

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,14 @@ type mockProcessor struct {
 func (m *mockProcessor) ProcessFile(filePath string, userID int, playlistID int) error {
 	m.ProcessFileCalls++
 	m.LastFilePath = filePath
+	return nil
+}
+
+func (m *mockProcessor) ProcessFileDeferredEmbedding(filePath string, userID int, playlistID int) error {
+	return m.ProcessFile(filePath, userID, playlistID)
+}
+
+func (m *mockProcessor) GenerateEmbeddingForSong(_ context.Context, songID int) error {
 	return nil
 }
 

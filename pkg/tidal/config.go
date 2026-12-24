@@ -30,9 +30,9 @@ type TidalConfig struct {
 	AtmosFilter string `json:"atmos_filter"`
 
 	// Export settings (manual "Export to local folder" feature).
-	ExportPath       string `json:"export_path"`
-	ExportTemplate   string `json:"export_template"`
-	ExportEmbedTags  bool   `json:"export_embed_tags"`
+	ExportPath      string `json:"export_path"`
+	ExportTemplate  string `json:"export_template"`
+	ExportEmbedTags bool   `json:"export_embed_tags"`
 }
 
 // DefaultConfig returns a TidalConfig with sensible defaults.

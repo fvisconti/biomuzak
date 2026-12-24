@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type MockStorage struct {
@@ -44,6 +46,9 @@ func (m *MockStorage) TagObject(ctx context.Context, objectName string, tags map
 	return m.TagErr
 }
 
+func (m *MockStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (m *MockStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	if m.TaggedObjects == nil {
 		return nil, nil
@@ -449,4 +454,244 @@ func TestProcessFile_TagsObjectWithGenreAndArtist(t *testing.T) {
 	assert.Equal(t, map[string]string{"genre": "Deep House", "artist": "Test Artist"},
 		ms.TaggedObjects[key])
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestProcessFile_RefreshesMissingDuration covers the re-import path: a song
+// stored with duration 0 (older imports) gets its duration filled in from the
+// file header on the next ingest, without re-storing the file.
+func TestProcessFile_RefreshesMissingDuration(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tone.flac")
+	packFLAC(t, file, 44100, 44100*6) // 6 s
+
+	// Existing song (content-hash hit) with duration 0 in the DB.
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(77))
+	mock.ExpectQuery("SELECT duration FROM songs WHERE id = ").
+		WithArgs(77).
+		WillReturnRows(sqlmock.NewRows([]string{"duration"}).AddRow(0))
+	mock.ExpectExec("UPDATE songs SET duration = ").
+		WithArgs(6, 77).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 77).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	p := &Processor{DB: db, Storage: &MockStorage{}}
+	err = p.ProcessFile(file, 7, 0)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestGetEmbeddingsRetriesTransientWorkerDeath covers the parallel-load
+// failure mode: an audio-processor worker dies mid-request (transport EOF /
+// reset). uvicorn respawns workers, so bounded retries must recover.
+func TestGetEmbeddingsRetriesTransientWorkerDeath(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&hits, 1)
+		if n < 3 {
+			// simulate a dead worker: kill the connection without a response
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Errorf("server does not support hijacking")
+				return
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			conn.Close()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding":[0.1,0.2,0.3]}`)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tone.flac")
+	packFLAC(t, file, 44100, 44100*2)
+
+	p := &Processor{
+		Cfg:        &config.Config{AudioProcessorURL: srv.URL},
+		httpClient: srv.Client(),
+	}
+	got, err := p.getEmbeddingsFromService(context.Background(), file)
+	require.NoError(t, err)
+	require.Equal(t, []float64{0.1, 0.2, 0.3}, got)
+	require.EqualValues(t, 3, atomic.LoadInt32(&hits))
+}
+
+// TestProcessFileIngestsUntaggedFile is the Navidrome-style behaviour: a file
+// without any embedded tags is still ingested, with filename-derived metadata,
+// instead of being rejected.
+func TestProcessFileIngestsUntaggedFile(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "My Great Track.flac")
+	packFLAC(t, file, 44100, 44100*3) // no PICTURE/VORBIS comment: untagged
+
+	// songExists: no rows (new song). The genre trigram search finds
+	// nothing (untagged file, no genre). saveSong + user link succeed.
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("FROM genres WHERE name %").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
+	mock.ExpectQuery("INSERT INTO songs").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 42).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	p := &Processor{
+		DB:      db,
+		Storage: &MockStorage{},
+		MBClient: &MockMusicBrainzClient{
+			GetArtistGenresFunc: func(artist string) ([]string, error) { return nil, nil },
+		},
+	}
+	err = p.ProcessFileDeferredEmbedding(file, 7, 0)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// refFirstStorage simulates the filesystem backend: every file is
+// referenceable in place under a fixed name.
+type refFirstStorage struct {
+	MockStorage
+	refName string
+}
+
+func (s *refFirstStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return s.refName, true, nil
+}
+
+// TestProcessFileReferencesInPlaceWithoutCopying: with a storage backend that
+// can reference files in place, ingesting a file under the storage root must
+// NOT upload a copy.
+func TestProcessFileReferencesInPlaceWithoutCopying(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "My Great Track.flac")
+	packFLAC(t, file, 44100, 44100*3)
+
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("FROM genres WHERE name %").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
+	mock.ExpectQuery("INSERT INTO songs").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 42).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	st := &refFirstStorage{refName: "album/song.flac"}
+	p := &Processor{
+		DB:      db,
+		Storage: st,
+		MBClient: &MockMusicBrainzClient{
+			GetArtistGenresFunc: func(artist string) ([]string, error) { return nil, nil },
+		},
+	}
+	require.NoError(t, p.ProcessFileDeferredEmbedding(file, 7, 0))
+	require.Equal(t, 0, st.UploadFileCalls, "referenced files must not be copied")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestProcessFileRehomesExistingSongToReference: re-ingesting a file whose
+// song already exists rewrites file_path to the in-place reference when the
+// backend supports it.
+func TestProcessFileRehomesExistingSongToReference(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Old Song.flac")
+	packFLAC(t, file, 44100, 44100*3)
+
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
+	mock.ExpectQuery("SELECT duration FROM songs WHERE id = ").
+		WithArgs(9).
+		WillReturnRows(sqlmock.NewRows([]string{"duration"}).AddRow(5))
+	mock.ExpectExec("UPDATE songs SET file_path = ").
+		WithArgs("album/song.flac", 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	st := &refFirstStorage{refName: "album/song.flac"}
+	p := &Processor{
+		DB:      db,
+		Storage: st,
+		MBClient: &MockMusicBrainzClient{
+			GetArtistGenresFunc: func(artist string) ([]string, error) { return nil, nil },
+		},
+	}
+	require.NoError(t, p.ProcessFileDeferredEmbedding(file, 7, 0))
+	require.Equal(t, 0, st.UploadFileCalls)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestProcessFile_ReingestSkipsExistingPlaylistEntry asserts re-ingesting a
+// file that is already in the catalog does not delete/re-insert its playlist
+// row (which would reset position and added_at); it must use the skip-safe
+// single-statement batch insert so a folder rescan is incremental and
+// preserves existing playlist ordering and timestamps.
+func TestProcessFile_ReingestSkipsExistingPlaylistEntry(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Old Song.flac")
+	packFLAC(t, file, 44100, 44100*3)
+
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
+	mock.ExpectQuery("SELECT duration FROM songs WHERE id = ").
+		WithArgs(9).
+		WillReturnRows(sqlmock.NewRows([]string{"duration"}).AddRow(5))
+	mock.ExpectExec("UPDATE songs SET file_path = ").
+		WithArgs("album/song.flac", 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	// Skip-safe insert: no transaction, no DELETE of the existing row.
+	mock.ExpectExec("INSERT INTO playlist_songs \\(playlist_id, song_id, position, added_at\\)").
+		WithArgs(3, 9).
+		WillReturnResult(sqlmock.NewResult(0, 0)) // already present -> 0 rows inserted
+
+	st := &refFirstStorage{refName: "album/song.flac"}
+	p := &Processor{
+		DB:      db,
+		Storage: st,
+		MBClient: &MockMusicBrainzClient{
+			GetArtistGenresFunc: func(artist string) ([]string, error) { return nil, nil },
+		},
+	}
+	require.NoError(t, p.ProcessFileDeferredEmbedding(file, 7, 3))
+	require.NoError(t, mock.ExpectationsWereMet())
 }

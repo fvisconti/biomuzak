@@ -76,6 +76,9 @@ func (fakeImportStorage) DeleteObject(ctx context.Context, objectName string) er
 func (fakeImportStorage) TagObject(ctx context.Context, objectName string, tags map[string]string) error {
 	return nil
 }
+func (fakeImportStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (fakeImportStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return nil, nil
 }

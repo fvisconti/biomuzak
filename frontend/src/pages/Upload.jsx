@@ -1,8 +1,11 @@
 import React from 'react';
 import { Box, Heading, Text, VStack, Container } from '@chakra-ui/react';
 import FileUploader from '../components/Upload/FileUploader';
+import ImportFolderCard from '../components/Upload/ImportFolderCard';
+import { useAuth } from '../context/AuthContext';
 
 const Upload = () => {
+    const { user } = useAuth();
     return (
         <Container maxW="container.lg" py={8}>
             <VStack spacing={8} align="stretch">
@@ -16,6 +19,8 @@ const Upload = () => {
                 </Box>
 
                 <FileUploader />
+
+                {user?.is_admin && <ImportFolderCard />}
             </VStack>
         </Container>
     );

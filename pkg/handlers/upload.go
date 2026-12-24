@@ -69,7 +69,7 @@ func (h *UploadHandler) Upload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid playlist ID", http.StatusBadRequest)
 			return
 		}
-		if _, err := db.GetPlaylistByID(h.DB, userID, parsed); err != nil {
+		if _, err := db.GetOwnedPlaylistByID(h.DB, userID, parsed); err != nil {
 			if err == sql.ErrNoRows {
 				http.Error(w, "Playlist not found", http.StatusNotFound)
 			} else {
@@ -177,7 +177,13 @@ func (h *UploadHandler) processDirectory(dir string, processor metadata.Processo
 			return err
 		}
 		if info.IsDir() {
+			if path != dir && strings.HasPrefix(info.Name(), ".") {
+				return filepath.SkipDir
+			}
 			return nil // Skip directories
+		}
+		if strings.HasPrefix(info.Name(), ".") {
+			return nil // filesystem artifacts are not music
 		}
 
 		if isSupportedAudioFile(path) {

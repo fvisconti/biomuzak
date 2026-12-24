@@ -259,6 +259,9 @@ func (s *tagCaptureStorage) TagObject(ctx context.Context, objectName string, ta
 	s.tagged[objectName] = tags
 	return s.tagErr
 }
+func (s *tagCaptureStorage) Reference(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
 func (s *tagCaptureStorage) GetObjectTags(ctx context.Context, objectName string) (map[string]string, error) {
 	return s.tagged[objectName], nil
 }

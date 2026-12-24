@@ -3,9 +3,11 @@ package subsonic
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,10 +31,10 @@ func vectorText768() string {
 }
 
 func songRows(ids ...int) *sqlmock.Rows {
-	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified"})
+	rows := sqlmock.NewRows([]string{"id", "title", "artist", "album", "year", "genre", "duration", "bitrate", "file_size", "last_modified", "fingerprint_hash", "file_path"})
 	for _, id := range ids {
 		rows.AddRow(id, "Song "+strconv.Itoa(id), "Artist X", "Album Y", 2021, "House", 210, 320, 9999,
-			time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC))
+			time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), fmt.Sprintf("fp%d", id), fmt.Sprintf("songs/a%d.flac", id))
 	}
 	return rows
 }
@@ -102,7 +104,8 @@ func TestGetAlbums(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT DISTINCT artist, album FROM songs`).
+	mock.ExpectQuery(`GROUP BY artist, album`).
+		WithArgs(10, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"artist", "album"}).AddRow("A", "One"))
 
 	h := NewHandler(db, &config.Config{}, nil)
@@ -274,7 +277,8 @@ func TestGetChildren_RootFolderReturnsAllAlbums(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT DISTINCT artist, album FROM songs`).
+	mock.ExpectQuery(`GROUP BY artist, album`).
+		WithArgs(10, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"artist", "album"}).AddRow("A", "One"))
 
 	h := NewHandler(db, &config.Config{}, nil)
@@ -296,15 +300,15 @@ func TestGetArtwork_ReturnsCleanNotFound(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), `code="70"`)
 }
 
-func TestGetPlaylists_ScopedToUser(t *testing.T) {
+func TestGetPlaylists_Global(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT p\.id, p\.user_id, p\.name`).
-		WithArgs(7).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key", "song_count"}).
-			AddRow(11, 7, "Chill", time.Now(), time.Now(), "added_at", 3))
+	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN users u")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key", "song_count", "owner_name"}).
+			AddRow(11, 7, "Chill", time.Now(), time.Now(), "added_at", 3, "bob").
+			AddRow(12, 8, "Road", time.Now(), time.Now(), "added_at", 1, "alice"))
 
 	h := NewHandler(db, &config.Config{}, nil)
 	req := withUserID(httptest.NewRequest("GET", "/rest/getPlaylists.view", nil), 7)
@@ -314,18 +318,18 @@ func TestGetPlaylists_ScopedToUser(t *testing.T) {
 	body := rr.Body.String()
 	assert.Contains(t, body, `<playlists>`)
 	assert.Contains(t, body, `name="Chill"`)
+	assert.Contains(t, body, `name="Road"`)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestGetPlaylist_ScopedToUser(t *testing.T) {
+func TestGetPlaylist_CrossUserRead(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer db.Close()
 
-	mock.ExpectQuery(`WHERE id = \$1 AND user_id = \$2`).
-		WithArgs(11, 7).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key"}).
-			AddRow(11, 7, "Chill", time.Now(), time.Now(), "added_at"))
+	mock.ExpectQuery(regexp.QuoteMeta("LEFT JOIN users u")).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "created_at", "updated_at", "sort_key", "owner_name"}).
+			AddRow(11, 7, "Chill", time.Now(), time.Now(), "added_at", "bob"))
 	mock.ExpectQuery(`WHERE ps\.playlist_id = \$1`).
 		WithArgs(11).
 		WillReturnRows(sqlmock.NewRows(

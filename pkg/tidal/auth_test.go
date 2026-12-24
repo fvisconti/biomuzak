@@ -44,10 +44,10 @@ func TestStartDeviceAuth(t *testing.T) {
 	defer srv.Close()
 
 	a := &AuthClient{
-		ClientID:   "cid",
+		ClientID:     "cid",
 		ClientSecret: "csecret",
-		BaseURL:    srv.URL + "/v1/oauth2",
-		HTTPClient: srv.Client(),
+		BaseURL:      srv.URL + "/v1/oauth2",
+		HTTPClient:   srv.Client(),
 	}
 
 	dar, err := a.StartDeviceAuth(t.Context())
