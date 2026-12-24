@@ -62,7 +62,7 @@ const AlbumDetails = () => {
     if (loading) return <Spinner size="xl" mt={10} ml={10} />;
 
     return (
-        <Container maxW="container.xl" py={8} pb={24}>
+        <Container maxW="container.xl" py={8}>
             <VStack spacing={6} align="stretch">
                 <Button
                     leftIcon={<FiArrowLeft />}

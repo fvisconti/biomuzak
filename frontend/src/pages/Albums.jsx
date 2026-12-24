@@ -102,7 +102,7 @@ const Albums = () => {
     }
 
     return (
-        <Container maxW="container.xl" py={8} pb={24}>
+        <Container maxW="container.xl" py={8}>
             <HStack mb={6}>
                 <Heading as="h1" size="xl">
                     Albums

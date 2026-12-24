@@ -3,6 +3,17 @@ import { getSimilarSongs } from '../api/songs';
 
 const PlayerContext = createContext();
 
+const VOLUME_STORAGE_KEY = 'player-volume';
+const clampVolume = (v) => Math.min(1, Math.max(0, v));
+const initialVolume = () => {
+    try {
+        const saved = parseFloat(localStorage.getItem(VOLUME_STORAGE_KEY));
+        return Number.isFinite(saved) ? clampVolume(saved) : 1;
+    } catch {
+        return 1;
+    }
+};
+
 export const usePlayer = () => useContext(PlayerContext);
 
 export const PlayerProvider = ({ children }) => {
@@ -18,8 +29,22 @@ export const PlayerProvider = ({ children }) => {
     // embedding yet — an admin backfill generates them), 'error' (the
     // request failed), or null (loaded, just no matches).
     const [similarNote, setSimilarNote] = useState(null);
+    const [volume, setVolume] = useState(initialVolume);
+    const [muted, setMuted] = useState(false);
 
     const audioRef = useRef(new Audio());
+
+    // Keep the media element's volume/mute in sync and remember the level.
+    useEffect(() => {
+        const audio = audioRef.current;
+        audio.volume = volume;
+        audio.muted = muted;
+        try {
+            localStorage.setItem(VOLUME_STORAGE_KEY, String(volume));
+        } catch {
+            // storage unavailable (private mode): the session state still works
+        }
+    }, [volume, muted]);
 
     useEffect(() => {
         const audio = audioRef.current;
@@ -143,6 +168,15 @@ export const PlayerProvider = ({ children }) => {
         setProgress(time);
     }, []);
 
+    const changeVolume = useCallback((v) => {
+        const next = clampVolume(v);
+        setVolume(next);
+        // Moving the slider off zero also unmutes (expected player behaviour).
+        if (next > 0) setMuted(false);
+    }, []);
+
+    const toggleMute = useCallback(() => setMuted((m) => !m), []);
+
     // Memoized so consumers (rows, player bar) do not re-render on every
     // progress tick with fresh callback identities.
     const value = useMemo(() => ({
@@ -153,13 +187,17 @@ export const PlayerProvider = ({ children }) => {
         loading,
         similarSongs,
         similarNote,
+        volume,
+        muted,
+        changeVolume,
+        toggleMute,
         togglePlay,
         playNext,
         playPrev,
         playSong,
         playPlaylist,
         seek
-    }), [currentSong, isPlaying, progress, duration, loading, similarSongs, similarNote, togglePlay, playNext, playPrev, playSong, playPlaylist, seek]);
+    }), [currentSong, isPlaying, progress, duration, loading, similarSongs, similarNote, volume, muted, changeVolume, toggleMute, togglePlay, playNext, playPrev, playSong, playPlaylist, seek]);
 
     return (
         <PlayerContext.Provider value={value}>

@@ -264,7 +264,7 @@ const PlaylistDetails = () => {
     const isOwner = !!user && playlist.user_id === user.id;
 
     return (
-        <Container maxW="container.xl" py={8} pb={24}>
+        <Container maxW="container.xl" py={8}>
             <VStack spacing={6} align="stretch">
                 <Button
                     leftIcon={<FiArrowLeft />}

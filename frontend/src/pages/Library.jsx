@@ -139,6 +139,7 @@ const Library = () => {
 
     const [songs, setSongs] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [fetchError, setFetchError] = useState(null);
     const [sortBy, setSortBy] = useState('title');
     const [sortDir, setSortDir] = useState('asc');
     const [showAddToPlaylist, setShowAddToPlaylist] = useState(false);
@@ -209,6 +210,7 @@ const Library = () => {
         const controller = new AbortController();
         fetchAbortRef.current = controller;
         setLoading(true);
+        setFetchError(null);
         try {
             const url = new URL('/api/library', window.location.origin);
             url.searchParams.append('sort_by', sortBy);
@@ -228,10 +230,17 @@ const Library = () => {
                 setSongs(data.songs || []);
                 setTotal(data.total || 0);
                 setTotalPages(data.total_pages || 1);
+            } else {
+                // An error must never masquerade as an empty library.
+                setSongs([]);
+                setTotal(0);
+                setTotalPages(1);
+                setFetchError('Failed to load the library.');
             }
         } catch (error) {
             if (error.name !== 'AbortError') {
                 console.error("Failed to fetch library", error);
+                setFetchError('Failed to load the library.');
             }
         } finally {
             if (fetchAbortRef.current === controller) {
@@ -335,6 +344,19 @@ const Library = () => {
 
                 {loading ? (
                     <Spinner size="xl" alignSelf="center" mt={10} />
+                ) : fetchError ? (
+                    <Box
+                        p={10}
+                        border="1px dashed"
+                        borderColor={emptyBorderColor}
+                        borderRadius="md"
+                        textAlign="center"
+                    >
+                        <Text color="red.400" fontSize="lg">{fetchError}</Text>
+                        <Button mt={4} colorScheme="brand" variant="link" onClick={fetchLibrary}>
+                            Retry
+                        </Button>
+                    </Box>
                 ) : songs.length === 0 ? (
                     <Box
                         p={10}
@@ -344,8 +366,15 @@ const Library = () => {
                         textAlign="center"
                     >
                         <Text color="gray.500" fontSize="lg">
-                            Your library is empty. Upload some music!
+                            {searchQuery
+                                ? `No songs match "${searchQuery}".`
+                                : 'Your library is empty. Upload some music!'}
                         </Text>
+                        {searchQuery && (
+                            <Button mt={4} colorScheme="brand" variant="link" onClick={() => navigate('/library')}>
+                                Clear search
+                            </Button>
+                        )}
                     </Box>
                 ) : (
                     <Box overflowX="auto">

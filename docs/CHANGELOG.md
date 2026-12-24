@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Player volume control**: the live play bar now has a mute button and
+  volume slider (persisted per browser); previously the webapp had no
+  volume control at all and never set the audio element's volume.
 - **Add selected songs to a playlist**: library and playlist pages share an
   **Add to playlist** action for checked songs — pick one of your own
   playlists or create a new one in the same dialog (the selection is added to
@@ -49,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Sync script**: `scriptZ/sync_remote_local.bash` now ignores AppleDouble
+  `._*` files (`--exclude='._*'`) so macOS resource-fork junk is not synced
+  between source and target.
+- **Library search**: the paged library count query dropped the filter
+  clause while still binding the search argument, so any search/text filter
+  returned HTTP 500 and the UI showed "Your library is empty. Upload some
+  music!". Filters now use a real `WHERE` clause on both the count and data
+  queries; an empty search says `No songs match "…"` with a **Clear search**
+  action, and load failures show an error with **Retry** instead of a bogus
+  empty-library message.
 - **Songs are never deleted physically**: the admin catalog purge
   (`DELETE /api/admin/songs/{id}`) now removes only the database row and
   never calls storage deletion; the misleading Library "Delete Song" action
@@ -123,6 +136,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are rejected now.
 
 ### Changed
+- **Player bar layout**: the live play bar is part of the page layout flow
+  and renders only while a song is loaded, so the content area fills the
+  full viewport when idle (no permanently reserved 90 px strip at the
+  bottom).
+- **Collapsible sidebar**: a chevron toggle collapses the sidebar to an icon
+  rail (labels and playlist submenu hidden); the choice persists in the
+  browser.
 - **Playlist pager**: the page-size selector, Prev/Next navigator and
   range summary now render both above and below the song table, so paging is
   reachable from either end of a long playlist.

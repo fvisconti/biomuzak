@@ -193,3 +193,36 @@ func TestGetAlbumSongs_Global(t *testing.T) {
 	assert.Len(t, songs, 1)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestGetSongsByUserIDPaged_SearchFiltersBothQueries asserts a text search
+// applies the q filter to BOTH the count query and the data query, with a
+// real WHERE clause (not an ON-clause append) and bound pattern argument.
+// Regression: the count query dropped the filter while still passing the
+// pattern arg, so any search returned 500 "expected 1 arguments, got 2" and
+// the UI showed "Your library is empty".
+func TestGetSongsByUserIDPaged_SearchFiltersBothQueries(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("failed to create mock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT COUNT\(\*\).*LEFT JOIN user_songs us ON s\.id = us\.song_id AND us\.user_id = \$1.*WHERE .*s\.title ILIKE \$2.*s\.artist ILIKE \$2.*s\.album ILIKE \$2`).
+		WithArgs(1, "%craig%").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+
+	rows := sqlmock.NewRows([]string{
+		"id", "fingerprint_hash", "file_path", "title", "artist", "album", "year",
+		"genre_id", "genre", "duration", "bitrate", "file_size", "last_modified", "rating", "manual_genre",
+	}).AddRow(42, "hash", "path", "Craig", "Artist", "Album", 2020, 1, "House", 180, 320, 1234, time.Now(), nil, "")
+	mock.ExpectQuery(`WHERE .*s\.title ILIKE \$2.*ORDER BY s\.title ASC LIMIT \$3 OFFSET \$4`).
+		WithArgs(1, "%craig%", 100, 0).
+		WillReturnRows(rows)
+
+	songs, total, err := GetSongsByUserIDPaged(db, 1, map[string]string{"q": "craig"}, "title", "asc", 100, 0)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, total)
+	assert.Len(t, songs, 1)
+	assert.Equal(t, 42, songs[0].ID)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}

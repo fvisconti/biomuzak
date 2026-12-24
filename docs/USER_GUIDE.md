@@ -165,6 +165,9 @@ admin embedding-backfill endpoint.
 
 ### Library View
 
+The sidebar can be collapsed to a narrow icon rail with the chevron in its
+header (the choice is remembered between visits).
+
 The library displays all your music in a sortable, filterable table:
 
 - **Search**: Type in the search box to filter by any field
@@ -203,7 +206,7 @@ Use the filter options to find music:
 2. Use the **player controls** at the bottom:
    - Play/Pause
    - Previous/Next track
-   - Volume control
+   - Volume slider and mute button (the level is remembered in the browser)
    - Progress bar (click to seek)
 3. The player continues playing as you browse
 4. Playback **streams** from the server: audio starts as soon as the first

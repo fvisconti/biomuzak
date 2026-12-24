@@ -3,12 +3,12 @@ import {
     Box, HStack, Text, IconButton, Slider, SliderTrack, SliderFilledTrack, SliderThumb,
     VStack, Button, useColorModeValue
 } from '@chakra-ui/react';
-import { FiPlay, FiPause, FiSkipBack, FiSkipForward, FiMusic, FiX } from 'react-icons/fi';
+import { FiPlay, FiPause, FiSkipBack, FiSkipForward, FiMusic, FiX, FiVolume1, FiVolume2, FiVolumeX } from 'react-icons/fi';
 import { usePlayer } from '../../context/PlayerContext';
 import SongThumb from '../Music/SongThumb';
 
 const PlayerBar = () => {
-    const { currentSong, isPlaying, togglePlay, playNext, playPrev, progress, duration, seek, similarSongs, similarNote, playSong } = usePlayer();
+    const { currentSong, isPlaying, togglePlay, playNext, playPrev, progress, duration, seek, similarSongs, similarNote, playSong, volume, muted, changeVolume, toggleMute } = usePlayer();
     const bg = useColorModeValue('white', 'gray.900');
     const border = useColorModeValue('gray.200', 'gray.700');
     const panelBg = useColorModeValue('gray.50', 'gray.800');
@@ -19,15 +19,12 @@ const PlayerBar = () => {
 
     return (
         <Box
-            position="fixed"
-            bottom="0"
-            left="0"
-            right="0"
+            flexShrink={0}
             bg={bg}
             borderTop="1px"
             borderColor={border}
             p={4}
-            zIndex="1000"
+            zIndex="10"
             boxShadow="0 -2px 10px rgba(0,0,0,0.1)"
         >
             {/* Similar tracks panel (click-to-play). Empty state when the
@@ -140,8 +137,32 @@ const PlayerBar = () => {
                     </HStack>
                 </VStack>
 
-                {/* Similar tracks toggle */}
-                <Box flex="1" display="flex" justifyContent="flex-end">
+                {/* Volume + Similar tracks toggle */}
+                <HStack flex="1" justify="flex-end" spacing={3}>
+                    <HStack spacing={2}>
+                        <IconButton
+                            icon={muted || volume === 0 ? <FiVolumeX /> : volume < 0.5 ? <FiVolume1 /> : <FiVolume2 />}
+                            aria-label={muted ? 'Unmute' : 'Mute'}
+                            title={muted ? 'Unmute' : 'Mute'}
+                            size="sm"
+                            variant="ghost"
+                            onClick={toggleMute}
+                        />
+                        <Slider
+                            aria-label="Volume"
+                            value={Math.round(volume * 100)}
+                            min={0}
+                            max={100}
+                            onChange={(v) => changeVolume(v / 100)}
+                            w="90px"
+                            focusThumbOnChange={false}
+                        >
+                            <SliderTrack>
+                                <SliderFilledTrack bg="brand.500" />
+                            </SliderTrack>
+                            <SliderThumb />
+                        </Slider>
+                    </HStack>
                     <Button
                         size="sm"
                         variant={showSimilar ? 'solid' : 'outline'}
@@ -151,7 +172,7 @@ const PlayerBar = () => {
                     >
                         Similar
                     </Button>
-                </Box>
+                </HStack>
             </HStack>
         </Box>
     );

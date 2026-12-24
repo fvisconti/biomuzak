@@ -75,7 +75,10 @@ func GetSongsByUserID(db *sql.DB, userID int, filters map[string]string, sortBy 
 // library list and count queries. Filter keys come from a fixed set in the
 // handler, never from raw user input.
 func libraryWhereClause(filters map[string]string, args []interface{}, argID int) (string, []interface{}, int) {
-	var clause string
+	// Start with a real WHERE so callers can append it to the base query
+	// directly; a bare leading AND would bind to the LEFT JOIN's ON clause
+	// and filter nothing.
+	clause := " WHERE 1=1"
 	for key, value := range filters {
 		if value == "" {
 			continue
@@ -112,7 +115,7 @@ func GetSongsByUserIDPaged(db *sql.DB, userID int, filters map[string]string, so
 	where, args, _ := libraryWhereClause(filters, []interface{}{userID}, 2)
 
 	var total int
-	if err := db.QueryRow("SELECT COUNT(*)"+base[strings.Index(base, "FROM songs"):], args...).Scan(&total); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*)"+base[strings.Index(base, "FROM songs"):]+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 

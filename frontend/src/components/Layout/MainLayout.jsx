@@ -67,13 +67,16 @@ const MainLayout = ({ children }) => {
     };
 
     return (
-        <Box h="100vh" bg={useColorModeValue('white', '#0d0d0d')} overflow="hidden">
+        // Flex column: the content area takes whatever height is left after
+        // the player bar; when nothing is playing the bar renders nothing
+        // and the content fills the full viewport (no reserved empty strip).
+        <Box h="100vh" display="flex" flexDirection="column" bg={useColorModeValue('white', '#0d0d0d')} overflow="hidden">
             <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-                <Flex h="calc(100vh - 90px)">
+                <Flex flex="1" minH="0">
                     <Sidebar />
-                    <Box flex="1" minW="0" display="flex" flexDirection="column">
+                    <Box flex="1" minW="0" minH="0" display="flex" flexDirection="column">
                         <TopBar />
-                        <Box flex="1" overflowY="auto" p={6}>
+                        <Box flex="1" minH="0" overflowY="auto" p={6}>
                             {children}
                         </Box>
                     </Box>
