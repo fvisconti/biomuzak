@@ -31,20 +31,27 @@ services:
     container_name: biomuzak_audio_processor
     environment:
       - MAEST_MODEL_PATH=${MAEST_MODEL_PATH:-/models/discogs-maest-10s-pw-2.pb}
-      # Silence TF's GPU-probe log spam at import (CPU inference only).
+      # Silence TF's GPU-probe log spam at import.
       - TF_CPP_MIN_LOG_LEVEL=2
-      # MAEST inference on CPU: 4 threads per uvicorn worker; the cgroup
-      # CPU quota below caps the whole container at half the host's cores
-      # (8 of 16), so the rest of the host stays responsive.
-      - TF_NUM_INTRAOP_THREADS=${AUDIO_PROCESSOR_THREADS:-4}
-      - OMP_NUM_THREADS=${AUDIO_PROCESSOR_THREADS:-4}
-    # Half the host's processors: cap the container's CPU quota so the
-    # audio processor cannot consume every core on the host.
-    cpus: ${AUDIO_PROCESSOR_CPUS:-8}
+      # Allocate GPU memory on demand: reserve only what MAEST needs, not the
+      # whole 24 GB card.
+      - TF_FORCE_GPU_ALLOW_GROWTH=true
+      # GPU does MAEST inference in one worker process; a small TF/OMP thread
+      # pool + low cgroup CPU quota keep its CPU footprint tiny so the rest of
+      # the dev host stays responsive.
+      - TF_NUM_INTRAOP_THREADS=${AUDIO_PROCESSOR_THREADS:-2}
+      - OMP_NUM_THREADS=${AUDIO_PROCESSOR_THREADS:-2}
+    # Expose the NVIDIA GPU to the container (nvidia-container-runtime).
+    gpus: all
+    # Only decode/spectrogram/API run on CPU now; keep it to ~2 cores.
+    cpus: ${AUDIO_PROCESSOR_CPUS:-2}
     ports:
       - "127.0.0.1:${AUDIO_PROCESSOR_PORT:-8000}:8000"
     healthcheck:
-      test: [ "CMD-SHELL", "curl -fsS http://localhost:8000/ >/dev/null || exit 1" ]
+      # TCP liveness instead of an HTTP request: MAEST inference can keep the
+      # single worker busy for seconds; the listening socket still accepts
+      # connections, so batch work no longer marks the container unhealthy.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
       interval: 15s
       timeout: 5s
       retries: 5

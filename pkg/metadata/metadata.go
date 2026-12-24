@@ -246,12 +246,14 @@ func (p *Processor) processFileInner(filePath string, userID int, playlistID int
 		log.Printf("Linked song %d to user %d", songID, userID)
 	}
 
-	// 11. Add to Playlist if requested
+	// 11. Add to Playlist if requested. The skip-safe insert leaves an
+	// existing playlist entry untouched (position and added_at keep their
+	// values), so rescanning a folder is incremental and non-destructive.
 	if playlistID > 0 {
-		// Default position is 0 (append)
-		if err := db.AddSongToPlaylist(p.DB, playlistID, songID, 0); err != nil {
+		added, _, err := db.AddSongsToPlaylist(p.DB, playlistID, []int{songID})
+		if err != nil {
 			log.Printf("Failed to add song %d to playlist %d: %v", songID, playlistID, err)
-		} else {
+		} else if added > 0 {
 			log.Printf("Added song %d to playlist %d", songID, playlistID)
 		}
 	}

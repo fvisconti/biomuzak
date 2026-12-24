@@ -503,8 +503,8 @@ Configuration is managed through environment variables. See `.env.example` for a
 
 - `UPLOAD_DIR`: Directory for uploaded audio files (default: ./uploads)
 - `AUDIO_PROCESSOR_URL`: URL of the audio processor service (default: http://localhost:8000)
-- `AUDIO_PROCESSOR_CPUS`: CPU quota in cores for the audio-processor container (default: 8)
-- `AUDIO_PROCESSOR_THREADS`: TensorFlow/OMP threads per audio-processor worker (default: 4; the container's CPU quota still caps it)
+- `AUDIO_PROCESSOR_CPUS`: CPU quota in cores for the audio-processor container (default: 2; MAEST runs on the GPU)
+- `AUDIO_PROCESSOR_THREADS`: TensorFlow/OMP threads per audio-processor worker (default: 2)
 - `ALLOW_REGISTRATION`: Enables public registration endpoint when `true` (default: `false`)
 - `SIMILAR_SONGS_LIMIT`: How many similar tracks the "similar songs" panel returns for the playing song (default: 3)
 - `EXPORT_CONCURRENCY`: Max parallel workers when exporting songs to disk (default: 4)

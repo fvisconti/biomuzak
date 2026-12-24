@@ -44,9 +44,17 @@ backend to store in Postgres.
   Dockerfile installs system libs (`libfftw3-dev`, `libavcodec-dev`, etc.)
   before `uv sync`. Do not remove these without verifying the build.
 - Essentia is **not thread-safe** for concurrent predictor calls on the same
-  audio buffer. The current single-request-at-a-time model is fine; if
-  concurrency is added, serialize inference or build a fresh predictor per
-  worker.
+  audio buffer. The service runs one uvicorn worker process (`--workers 1`)
+  with one cached predictor and serializes inference calls through
+  `_inference_lock` in `main.py`; keep that lock if you touch the
+  concurrency model or add a second worker.
+- Embeddings run on the GPU in the container: the image is based on
+  `nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04` (the bundled TensorFlow
+  2.5 build needs CUDA 11.x + cuDNN 8), compose reserves the GPU
+  (`gpus: all`), and `TF_FORCE_GPU_ALLOW_GROWTH=true` keeps VRAM to what the
+  model actually needs instead of grabbing the whole card. Do not set
+  `batchSize=-1` on `TensorflowPredictMAEST`: this MAEST graph has a fixed
+  batch-1 reshape and fails with it.
 
 ## FastAPI rules
 

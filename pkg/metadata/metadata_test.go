@@ -652,3 +652,46 @@ func TestProcessFileRehomesExistingSongToReference(t *testing.T) {
 	require.Equal(t, 0, st.UploadFileCalls)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// TestProcessFile_ReingestSkipsExistingPlaylistEntry asserts re-ingesting a
+// file that is already in the catalog does not delete/re-insert its playlist
+// row (which would reset position and added_at); it must use the skip-safe
+// single-statement batch insert so a folder rescan is incremental and
+// preserves existing playlist ordering and timestamps.
+func TestProcessFile_ReingestSkipsExistingPlaylistEntry(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Old Song.flac")
+	packFLAC(t, file, 44100, 44100*3)
+
+	mock.ExpectQuery("FROM songs WHERE fingerprint_hash = ").
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
+	mock.ExpectQuery("SELECT duration FROM songs WHERE id = ").
+		WithArgs(9).
+		WillReturnRows(sqlmock.NewRows([]string{"duration"}).AddRow(5))
+	mock.ExpectExec("UPDATE songs SET file_path = ").
+		WithArgs("album/song.flac", 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO user_songs").
+		WithArgs(7, 9).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	// Skip-safe insert: no transaction, no DELETE of the existing row.
+	mock.ExpectExec("INSERT INTO playlist_songs \\(playlist_id, song_id, position, added_at\\)").
+		WithArgs(3, 9).
+		WillReturnResult(sqlmock.NewResult(0, 0)) // already present -> 0 rows inserted
+
+	st := &refFirstStorage{refName: "album/song.flac"}
+	p := &Processor{
+		DB:      db,
+		Storage: st,
+		MBClient: &MockMusicBrainzClient{
+			GetArtistGenresFunc: func(artist string) ([]string, error) { return nil, nil },
+		},
+	}
+	require.NoError(t, p.ProcessFileDeferredEmbedding(file, 7, 3))
+	require.NoError(t, mock.ExpectationsWereMet())
+}

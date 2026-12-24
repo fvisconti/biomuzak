@@ -40,6 +40,11 @@ MAEST_SAMPLE_RATE = 16000
 # latency. A lock keeps concurrent first requests from each building a graph.
 _predictor = None
 _predictor_lock = threading.Lock()
+# Essentia's TensorFlow predictor is not safe to call concurrently on the
+# same process. The service runs one uvicorn worker (GPU inference for the
+# 344 MB MAEST graph is the bottleneck, and the backend sends batched jobs),
+# so FastAPI runs sync handlers in threads; serialize the native call anyway.
+_inference_lock = threading.Lock()
 
 
 def _get_predictor():
@@ -80,7 +85,8 @@ def make_embedding(tmp_path):
 
     # (1, 1, n_tokens, 768) — one embedding per ~10s window; drop the leading
     # batch dims.
-    tokens = np.asarray(_get_predictor()(audio), dtype=np.float64)
+    with _inference_lock:
+        tokens = np.asarray(_get_predictor()(audio), dtype=np.float64)
     if tokens.ndim != 4 or tokens.shape[-1] != 768:
         raise ValueError(
             f"unexpected MAEST output shape {tokens.shape}; expected (1, 1, n_tokens, 768)"
@@ -96,12 +102,10 @@ def make_embedding(tmp_path):
 
 @app.post("/process-audio/")
 def process_audio(file: UploadFile = File(...)):  # noqa: B008 — FastAPI dependency, standard pattern
-    """Sync handler on purpose: MAEST inference is CPU-bound and blocks while
-    it runs, so FastAPI runs it in the threadpool instead of stalling the
-    event loop. (Concurrency model: one in-flight request per worker; the
-    model graph is shared read-only — Essentia's thread-safety caveat is
-    about concurrent calls on the *same audio buffer*. See
-    .github/instructions/audio-processor.instructions.md.)"""
+    """Sync handler on purpose: MAEST inference is a blocking native call
+    (GPU-accelerated in the container), so FastAPI runs it in the threadpool
+    instead of stalling the event loop. One worker process holds the cached
+    predictor graph; make_embedding serializes inference calls with a lock."""
     # Reject non-audio uploads early.
     if not (file.content_type.startswith("audio/") or file.content_type == "application/octet-stream"):
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {file.content_type}")

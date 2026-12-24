@@ -1,10 +1,20 @@
-# Build stage
-FROM python:3.11-slim
+# CUDA 11.x + cuDNN 8 runtime base: the TensorFlow 2.5 build bundled in
+# essentia-tensorflow is GPU-capable but loads libcudart.so.11.0 and
+# libcudnn.so.8 at runtime. The host NVIDIA driver (mounted by the
+# nvidia-container-runtime) provides libcuda; the CUDA/cuDNN user-space
+# libraries come from this base image.
+FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04
 
-ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
+ENV DEBIAN_FRONTEND=noninteractive \
+	UV_PROJECT_ENVIRONMENT=/app/.venv \
 	UV_LINK_MODE=copy \
-	UV_PYTHON_DOWNLOADS=never \
-	PIP_NO_CACHE_DIR=1
+	UV_PYTHON_INSTALL_DIR=/opt/python \
+	UV_PYTHON_DOWNLOADS=automatic \
+	PIP_NO_CACHE_DIR=1 \
+	# Never let TensorFlow grab the whole 24 GB card: allocate GPU memory on
+	# demand so the process reserves only what MAEST needs to stay alive and
+	# compute one batch.
+	TF_FORCE_GPU_ALLOW_GROWTH=true
 
 WORKDIR /app
 
@@ -29,6 +39,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		libchromaprint-dev \
 		libeigen3-dev \
 	&& rm -rf /var/lib/apt/lists/*
+
+# Ubuntu 22.04 ships Python 3.10; the project pins >=3.11,<3.12, so install
+# uv's standalone CPython 3.11 build.
+RUN uv python install 3.11
 
 # Copy dependency definitions first for better Docker caching
 COPY pyproject.toml uv.lock ./
@@ -59,10 +73,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
 
-# The healthcheck timeout must exceed a full MAEST inference: the
-# native Essentia call holds the GIL, so a worker busy embedding a track
-# cannot answer uvicorn's worker pings until it finishes, and the default
-# 5s timeout made the supervisor kill workers mid-request. A crashed
-# worker is still detected immediately via process liveness; this timeout
-# only bounds how long a genuinely hung worker may stall before restart.
-CMD ["uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--timeout-worker-healthcheck", "1800"]
+# A single worker process owns the cached MAEST graph and serializes inference
+# via an in-process lock. With one worker there is no uvicorn supervisor ping
+# that could kill the worker mid-inference (the old multi-worker failure mode).
+CMD ["uvicorn", "audio_processor.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

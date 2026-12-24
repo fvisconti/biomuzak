@@ -176,9 +176,11 @@ docker compose exec postgres pg_isready -U musicuser
 
 Processes audio files and generates 768-dimensional MAEST embeddings (Essentia `discogs-maest-10s-pw-2`, pre-downloaded at build time, location overridable via `MAEST_MODEL_PATH`). The essentia dependency must stay the **TF-enabled** `essentia-tensorflow` package: the plain `essentia` PyPI wheels ship without TensorFlow bindings, so `TensorflowPredictMAEST` does not exist there.
 
-The container runs uvicorn with `--workers 4` and `--timeout-worker-healthcheck 1800`. Keep the long healthcheck timeout if you override the command: MAEST inference holds the Python GIL, so a worker busy embedding a track cannot answer uvicorn's worker ping until it finishes; the default 5s timeout makes the supervisor kill workers mid-request and leaves the catalog without embeddings.
+**GPU embeddings**: the image is based on `nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04` because the bundled TensorFlow 2.5 build is GPU-capable but needs CUDA 11.x + cuDNN 8 runtime libraries. The compose service reserves the NVIDIA GPU (`gpus: all`) and sets `TF_FORCE_GPU_ALLOW_GROWTH=true`, so TensorFlow allocates GPU memory on demand (~1 GB for the model) instead of grabbing the whole card. Requirements on the host: an NVIDIA driver plus `nvidia-container-toolkit` with the Docker `nvidia` runtime registered. To run CPU-only instead, remove the `gpus` reservation and set `CUDA_VISIBLE_DEVICES=""`.
 
-The compose service caps the container at `AUDIO_PROCESSOR_CPUS` (default 8) cores and gives each of the 4 workers `AUDIO_PROCESSOR_THREADS` (default 4) TensorFlow/OMP threads; the CPU quota is what keeps embedding work from consuming every core on the host.
+The container runs a single uvicorn worker (`--workers 1`): one process owns the cached MAEST graph and serializes inference calls with an in-process lock (Essentia's predictor is not thread-safe), and the backend batches embedding jobs through it. With one worker there is no multi-worker supervisor ping that could kill a worker mid-request. The compose healthcheck is a TCP liveness probe, so long GPU inference no longer marks the container unhealthy.
+
+The compose service caps the container at `AUDIO_PROCESSOR_CPUS` (default 2) cores and gives it `AUDIO_PROCESSOR_THREADS` (default 2) TensorFlow/OMP threads: with MAEST on the GPU only decode/spectrogram/API work stays on the CPU, keeping the host free for other workloads.
 
 **Test Endpoint**:
 ```bash

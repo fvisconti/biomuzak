@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing from the spec or vice versa.
 
 ### Fixed
+- **Folder rescan is now incremental**: re-ingesting a file already in the
+  catalog previously re-added every existing song to its folder playlist via
+  `AddSongToPlaylist`, resetting `added_at` and moving it to the end on every
+  scan; it now uses the skip-safe batch insert, so rescanning `/bigd/muzak`
+  leaves existing playlist order/timestamps untouched while new files are
+  added and linked to their folder playlist.
 - **Sync script**: `scriptZ/sync_remote_local.bash` now ignores AppleDouble
   `._*` files (`--exclude='._*'`) so macOS resource-fork junk is not synced
   between source and target.
@@ -136,6 +142,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are rejected now.
 
 ### Changed
+- **MAEST embeddings run on the GPU**: the audio-processor image now uses an
+  NVIDIA CUDA 11.8 + cuDNN 8 runtime base so the bundled TensorFlow build
+  uses the host RTX GPU; the compose service reserves the GPU with
+  `TF_FORCE_GPU_ALLOW_GROWTH=true` (only ~1 GB VRAM used, not the whole
+  card). Inference runs in one uvicorn worker with an in-process lock
+  (Essentia's predictor is not thread-safe), and the CPU quota defaults drop
+  to `AUDIO_PROCESSOR_CPUS=2` / `AUDIO_PROCESSOR_THREADS=2` since only
+  decode/spectrogram/API work stays on the CPU. The compose healthcheck is a
+  TCP liveness probe so long inference batches no longer mark the container
+  unhealthy. Docs/env updated.
+- **Playlist table columns**: removed the **Added** date column from playlist
+  song tables (the Library table had none). The default playlist order is
+  still most-recently-added first; there is no BPM data stored yet, so no
+  replacement column was added.
 - **Player bar layout**: the live play bar is part of the page layout flow
   and renders only while a song is loaded, so the content area fills the
   full viewport when idle (no permanently reserved 90 px strip at the

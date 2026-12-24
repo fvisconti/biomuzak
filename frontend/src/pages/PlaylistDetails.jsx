@@ -396,9 +396,6 @@ const PlaylistDetails = () => {
                                     <Th cursor="pointer" onClick={() => handleSort('duration')}>
                                         Duration {sortKey === 'duration' && (sortDir === 'desc' ? <FiChevronDown /> : <FiChevronUp />)}
                                     </Th>
-                                    <Th cursor="pointer" onClick={() => handleSort('added_at')}>
-                                        Added {sortKey === 'added_at' && (sortDir === 'desc' ? <FiChevronUp /> : <FiChevronDown />)}
-                                    </Th>
                                     <Th></Th>
                                 </Tr>
                             </Thead>
